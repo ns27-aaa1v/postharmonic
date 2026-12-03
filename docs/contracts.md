@@ -38,6 +38,7 @@ One `.env` per environment, read by the API. Infra owns the values; nobody commi
 | `PUBLIC_BASE_URL` | API | `https://<host>`; checkout return URLs and webhook URLs are built from it |
 | `VERDA_INFERENCE_KEY` | API | Both models enabled in the same Verda project |
 | `KEENABLE_API_KEY` | API only | Never sent to a VM |
+| `JOB_TOKEN_SECRET` | API (signs job tokens), GPU box (`/opt/ph/job.secret`, mode 400, owner `ph`) | Never sent to a VM; the VM receives only signed tokens |
 | `CREEM_API_KEY`, `CREEM_WEBHOOK_SECRET`, `CREEM_CUSTOMER_ID` | API | Test mode |
 | `CREEM_CREDITS_API` | API | `true` only if the CREEM spike passed |
 | `PRICING__PACKS` | API | JSON list with each pack's `creem_product_id` |
@@ -76,7 +77,7 @@ Reached only as `ph@<GPU_HOST>`, whose `authorized_keys` line is `command="/opt/
 - `put` extracts with Python's `data` filter into a temporary directory and renames it into place, so a dataset is either complete or absent; datasets are immutable.
 - IDs match `[A-Za-z0-9_-]{1,64}`.
 - `run` unpacks into `/data/exp/<run_id>/<exp_id>/`, takes `/data/gpu.lock` (one job at a time), and runs `<cmd>` with that directory as the working directory inside `halo:hopper-1.3.0`, with `/data` mounted and `HF_HOME=/data/hf`.
-- The box holds the image, a warm `/data/hf` cache with `Qwen/Qwen3-0.6B` and `fancyzhx/ag_news`, and nothing secret.
+- The box holds the image, a warm `/data/hf` cache with `Qwen/Qwen3-0.6B` and `fancyzhx/ag_news`, the tokenized TinyStories slice in `/data/cache/tinystories/`, and one secret: `/opt/ph/job.secret`, readable only by `ph`, which can verify job tokens but grants nothing else.
 - Ready means `docker run --rm --gpus all halo:hopper-1.3.0 nvidia-smi` succeeds and the Halo smoke job from the runbook has passed.
 
 ### Boat base VM
