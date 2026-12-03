@@ -30,6 +30,8 @@ You run the approved plan in `/work/plan.json`. The run is complete only when `p
 | `ph note <text>` | A progress line in the live log |
 | `ph finish` | Checks `results.json` and `report.md`, lists every problem, and exits 1 until there are none |
 
+`ph run` and `ph gpu` block until the job ends, then exit with the job's exit code; `ph gpu` has already copied `out/` back by then. Run them in the foreground and read the result when they return. Do not background them or poll for results.
+
 `ph run` and `ph gpu` refuse a job (exit 3) for an experiment that is not in the plan and not proposed, after 3 jobs in one experiment, after a command has failed twice with the same inputs, and `ph gpu` once the GPU budget is spent.
 
 ## Running an experiment
