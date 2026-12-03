@@ -17,6 +17,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import tarfile
 
 CAP_BYTES = int(os.environ.get("PH_ARTIFACT_CAP_BYTES", str(500 * 1024 * 1024)))
 VERB = {"model": "fetch", "dataset": "get"}
@@ -36,6 +37,9 @@ def collect(host: str, key: str, kind: str, run: str, name: str, dest: str | pat
     # accept-new: the API container starts with no known_hosts, as the Boat VMs do (harness/ph).
     ssh = ["ssh", "-i", key, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
            "-o", "StrictHostKeyChecking=accept-new",
+           # The read loop below has no timeout of its own: a box that goes silent mid-copy would
+           # hang collect_step, and the run's VM with it.
+           "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
            f"ph@{host}", f"{VERB[kind]} {run} {name}"]
     sha, size = hashlib.sha256(), 0
     proc = subprocess.Popen(ssh, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -50,7 +54,13 @@ def collect(host: str, key: str, kind: str, run: str, name: str, dest: str | pat
         code = proc.wait(timeout=timeout)
         if code != 0:
             raise CollectError(f"run-job {VERB[kind]} exited {code}: {proc.stderr.read().decode(errors='replace').strip()}")
-        if size == 0:
+        # run-job tars an empty out/ to 10 KB of headers, so the byte count cannot tell.
+        try:
+            with tarfile.open(part) as t:
+                empty = not any(m.isfile() for m in t)
+        except tarfile.TarError:
+            empty = True
+        if empty:
             raise CollectError("empty artifact")
         part.rename(final)
     except BaseException:

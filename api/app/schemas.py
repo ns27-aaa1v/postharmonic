@@ -347,7 +347,7 @@ class Graph(BaseModel):
 
 
 class ListingCreate(BaseModel):
-    experiment_id: str
+    experiment_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")  # market.py joins it into a path
     title: str = Field(min_length=3, max_length=200)
     summary: str = Field(default="", max_length=2000)
     price_cents: int = Field(ge=100, le=100_000)  # CREEM's minimum price is 1.00

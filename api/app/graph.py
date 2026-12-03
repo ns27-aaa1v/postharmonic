@@ -81,7 +81,10 @@ def _trainings(project: Project, events: list[dict]) -> list[TrainingSummary]:
     metrics: dict[str, dict[str, MetricSummary]] = {}
     for e in events:
         jid, exp = e.get("job_id"), e.get("experiment_id")
-        if e.get("type") == "experiment" and jid and exp:
+        # ph emits experiment events for CPU jobs too ("J3 started: ...") but ends them with a
+        # step event, so they would stay "running" here and count as GPU jobs.
+        gpu_event = str(e.get("message", "")).startswith(f"{jid} GPU job ")
+        if e.get("type") == "experiment" and jid and exp and gpu_event:
             j = jobs.setdefault(jid, {"job_id": jid, "experiment_id": exp, "status": "running"})
             if e.get("status") == "running":
                 j["started_at"] = e.get("ts")
