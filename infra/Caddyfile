@@ -1,0 +1,24 @@
+# Routes from docs/contracts.md (CPU host). SITE_ADDRESS is the sslip.io name, for example
+# 203-0-113-7.sslip.io; Caddy gets its Let's Encrypt certificate on first request.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# CREEM and Keenable sign their deliveries; basic auth would turn them away.
+	handle /api/webhooks/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		basic_auth {
+			{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+		}
+		handle /api/* {
+			reverse_proxy api:8000
+		}
+		handle {
+			root * /srv/web
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}

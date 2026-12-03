@@ -18,5 +18,42 @@ services:
       timeout: 2s
       retries: 15
 
+  # The CPU host (docs/contracts.md). `docker compose --profile deploy up -d --build`; local
+  # development starts only db. Settings come from infra/.env, see infra/README.md.
+  api:
+    profiles: [deploy]
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
+    env_file: ../api/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://postharmonic:postharmonic@db:5432/postharmonic
+      PUBLIC_BASE_URL: https://${SITE_ADDRESS:?set SITE_ADDRESS in infra/.env}
+      SERVE_FIXTURES: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  caddy:
+    profiles: [deploy]
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:?set BASIC_AUTH_USER in infra/.env}
+      BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?set BASIC_AUTH_HASH in infra/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /srv/web:/srv/web:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [api]
+    restart: unless-stopped
+
 volumes:
   db-data:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,35 @@
+# CPU host
+
+One Verda CPU instance with Docker runs Postgres, the API and Caddy from `compose.yaml` under the `deploy` profile. The GPU box is separate; see `gpu/README.md`.
+
+## Settings
+
+`api/.env` holds the API's keys, as on a laptop. Copy it to the host next to the repo. Compose overrides `DATABASE_URL` and `PUBLIC_BASE_URL`.
+
+`infra/.env` holds the host's own three values. Keep the hash in single quotes, because Compose would otherwise read its `$` signs as variables:
+
+```sh
+SITE_ADDRESS=203-0-113-7.sslip.io      # the host's IP with dashes
+BASIC_AUTH_USER=judge
+BASIC_AUTH_HASH='<output of: docker run --rm caddy:2 caddy hash-password -p <password>>'
+```
+
+The sslip.io name resolves to the IP inside it, so no DNS change is needed. Ports 80 and 443 must be open: Caddy needs port 80 to get its certificate.
+
+## Deploy
+
+```sh
+DOCKER_HOST=ssh://root@<ip> docker compose -f infra/compose.yaml --profile deploy up -d --build
+```
+
+This builds the API image on the host and restarts only what changed. The web build goes to `/srv/web` on the host:
+
+```sh
+pnpm build && rsync -a --delete dist/ root@<ip>:/srv/web/
+```
+
+## After the first deploy
+
+Register `https://<SITE_ADDRESS>/api/webhooks/creem` as the webhook URL in the CREEM test dashboard, and put its secret in `api/.env` as `CREEM_WEBHOOK_SECRET`. Keenable webhooks need nothing: each monitor is created with its own URL and secret.
+
+If the IP changes, `SITE_ADDRESS` changes with it, and so does the CREEM webhook URL.
