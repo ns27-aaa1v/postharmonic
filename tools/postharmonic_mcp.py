@@ -10,12 +10,17 @@ basic auth). Add it to Claude Code with:
 
   claude mcp add postharmonic -e POSTHARMONIC_URL=... -e POSTHARMONIC_USER=judge \\
     -e POSTHARMONIC_PASSWORD=... -- uv run --script tools/postharmonic_mcp.py
+
+`postharmonic_mcp.py watch PROJECT_ID [--after N]` is a second mode, for a shell monitor rather
+than MCP: it prints one line per run event and exits when the run ends.
 """
 
 import asyncio
 import functools
 import os
+import sys
 import time
+from pathlib import Path
 
 import httpx
 from mcp.server.mcpserver import Context, MCPServer
@@ -23,12 +28,19 @@ from mcp.server.mcpserver import Context, MCPServer
 # The SDK hides any other exception's message behind "Error executing tool".
 from mcp.server.mcpserver.exceptions import ToolError
 
+# Where watch_command leaves the site's settings for `watch`, which a shell starts without the
+# MCP server's environment. Only the user can read it.
+ENV_FILE = Path.home() / ".cache" / "postharmonic" / "env"
+SETTINGS = ("POSTHARMONIC_URL", "POSTHARMONIC_USER", "POSTHARMONIC_PASSWORD")
+
 server = MCPServer(
     "postharmonic",
     instructions=(
         "postharmonic runs ML research: research() maps papers and writes a priced plan; "
-        "approve() starts a run where an agent trains models on a GPU; wait_for_run() follows "
-        "it; findings() returns verdicts with the jobs and metrics behind every number. "
+        "approve() starts a run where an agent trains models on a GPU; findings() returns "
+        "verdicts with the jobs and metrics behind every number. To follow a run without "
+        "blocking, call watch_command() and run the command it returns in a background "
+        "monitor (in Claude Code, the Monitor tool); wait_for_run() blocks instead. "
         "Approving spends credits: show the user the plan and price and ask before approving."
     ),
 )
@@ -319,5 +331,60 @@ async def follow_up(hit_id: str) -> str:
     return _project_md(r.json())
 
 
+@tool
+async def watch_command(project_id: str, after: int = 0) -> str:
+    """A shell command that follows a run without blocking this conversation.
+
+    Run it in a background monitor (Claude Code's Monitor tool): it prints one line per job,
+    metric, error, web call and agent message, then a final RUN ENDED line, and exits.
+    """
+    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ENV_FILE.touch(mode=0o600, exist_ok=True)
+    ENV_FILE.chmod(0o600)
+    ENV_FILE.write_text("".join(f"{k}={os.environ.get(k, '')}\n" for k in SETTINGS))
+    script = Path(__file__).resolve()
+    return (
+        f"uv run -q --script {script} watch {project_id} --after {after}\n\n"
+        "Run it with the Monitor tool (or any background shell). It reads the site's settings "
+        f"from {ENV_FILE}, prints one line per event, and exits after a line starting "
+        "'RUN ENDED'. Then call findings()."
+    )
+
+
+async def _watch(project_id: str, after: int) -> int:
+    """`watch` mode: one flushed line per notable event; exit 0 when the run ends."""
+    if not os.environ.get("POSTHARMONIC_URL") and ENV_FILE.exists():
+        for line in ENV_FILE.read_text().splitlines():
+            key, _, value = line.partition("=")
+            os.environ.setdefault(key, value)
+    while True:
+        try:
+            for e in await _get(f"/projects/{project_id}/events", after=after):
+                after = e["seq"]
+                if e["type"] == "heartbeat" or (e["source"] == "agent" and e["type"] == "tool"):
+                    continue
+                print(_event_line(e), flush=True)
+            p = await _get(f"/projects/{project_id}")
+        except ToolError as e:
+            print(f"watch error (retrying): {e}", flush=True)
+            await asyncio.sleep(15)
+            continue
+        if p["status"] in ("done", "failed"):
+            run = p.get("run") or {}
+            print(
+                f"RUN ENDED: project {p['status']}, {run.get('gpu_seconds', 0):.0f} GPU-s, "
+                f"charged {_v(run.get('credits_charged'))}. Call findings('{project_id}').",
+                flush=True,
+            )
+            return 0
+        if p["status"] not in ("running",):
+            print(f"RUN ENDED: no run, project is {p['status']}.", flush=True)
+            return 1
+        await asyncio.sleep(10)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "watch":
+        after = int(sys.argv[sys.argv.index("--after") + 1]) if "--after" in sys.argv else 0
+        sys.exit(asyncio.run(_watch(sys.argv[2], after)))
     server.run()

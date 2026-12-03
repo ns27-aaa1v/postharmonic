@@ -286,11 +286,12 @@ class _WebStub(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         _WebStub.seen.append((self.path, self.headers.get("Authorization"), body))
-        status, payload = _WebStub.replies[self.path.rsplit("/", 1)[-1]]
+        status, payload, *short = _WebStub.replies[self.path.rsplit("/", 1)[-1]]
         data = json.dumps(payload).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
+        # A third element announces that many more bytes than are sent: a body cut off mid-way.
+        self.send_header("Content-Length", str(len(data) + (short[0] if short else 0)))
         self.end_headers()
         self.wfile.write(data)
 
@@ -386,3 +387,31 @@ def test_a_metric_from_a_job_that_read_web_files_traces_to_the_snapshot(web, tmp
     snapshot = next(i for i in built["inputs"] if i["path"] == "web/W1.md")
     assert snapshot["sha256"] == fetched["outputs"][0]["sha256"]
     assert ph.check_results(tmp_path) == []
+
+
+@pytest.mark.parametrize("reply", [(200, FETCH_REPLY, 500), (200, [1, 2]), (500, "nope")])
+def test_a_broken_api_reply_is_a_failed_job_not_a_crash(web, tmp_path, capsys, reply):
+    web.replies["fetch"] = reply
+    assert ph.main(["web", "fetch", "https://example.org/lora"]) == 1
+    job = _jobs(tmp_path)[-1]
+    assert (job["kind"], job["exit_code"], job["outputs"]) == ("web", 1, [])
+    assert capsys.readouterr().err.startswith("ph web:")
+
+
+def test_web_needs_its_environment_before_taking_an_id(web, tmp_path, monkeypatch):
+    web.replies["search"] = (200, SEARCH_REPLY)
+    monkeypatch.delenv("PH_RUN_TOKEN")
+    assert ph.main(["web", "search", "lora"]) == 2
+    monkeypatch.setenv("PH_RUN_TOKEN", "tok")
+    assert ph.main(["web", "search", "lora"]) == 0
+    assert (tmp_path / "web" / "W1.json").exists() and _jobs(tmp_path)[-1]["job_id"] == "J1"
+
+
+def test_web_is_not_an_experiment_id(web, tmp_path):
+    web.replies["fetch"] = (200, FETCH_REPLY)
+    assert ph.main(["web", "fetch", "https://example.org/lora"]) == 0
+    (tmp_path / "exp" / "web" / "web").mkdir(parents=True)
+    shutil.copy(tmp_path / "web" / "W1.md", tmp_path / "exp" / "web" / "web" / "W1.md")
+    assert ph.main(["metric", "web", "acc", "0.99", "--from", "web/W1.md"]) == 2
+    assert ph.main(["propose", "web", "why"]) == 2
+    assert ph.main(["run", "web", "--", "true"]) == 2
