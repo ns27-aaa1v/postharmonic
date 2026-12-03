@@ -1675,6 +1675,15 @@
        }
       ],
       "title": "Follow Up Project Id"
+     },
+     "found_by": {
+      "type": "string",
+      "enum": [
+       "monitor",
+       "search"
+      ],
+      "title": "Found By",
+      "default": "monitor"
      }
     },
     "type": "object",

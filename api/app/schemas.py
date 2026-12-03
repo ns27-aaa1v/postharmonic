@@ -151,6 +151,9 @@ class WatchHit(BaseModel):
     published_at: datetime | None = None
     relevance_note: str
     follow_up_project_id: str | None = None
+    # "search": not from the monitor but a Keenable search for papers published in the last
+    # WATCH_SEARCH_DAYS days, used when the monitor has nothing new.
+    found_by: Literal["monitor", "search"] = "monitor"
 
 
 class Watch(BaseModel):

@@ -20,7 +20,7 @@ from app import ledger, pricing, runlog
 from app.clients import boat, creem, keenable
 from app.config import get_settings
 from app.db import get_engine
-from app.llm import PlanDraft, make_plan, score_relevance, write_queries
+from app.llm import PlanDraft, make_plan, score_relevance, watch_topic, write_queries
 from app.models import EventRow, ProjectRow, RunRow
 from app.schemas import Limits, Plan, Source
 from app.sources import fulltext_urls, quote_in, read_depth
@@ -384,23 +384,34 @@ async def stop_step(run_id: str) -> None:
         await boat.stop(sid)
 
 
-@DBOS.step()
-async def create_monitor_step(run_id: str) -> None:
-    """The watch: a Keenable monitor on the question, created once the run has findings."""
+async def create_watch(project_id: str) -> None:
+    """A Keenable monitor on a short topic; the full question as its query found nothing."""
     with Session(get_engine()) as s:
-        run = _run(s, run_id)
-        project = s.get(ProjectRow, run.project_id)
-        if run.status != "done" or project.monitor_id:
+        project = s.get(ProjectRow, project_id)
+        if project.monitor_id:
             return
-        pid, question = project.id, project.question
+        question = project.question
+    query = await watch_topic(question)
     base = get_settings().public_base_url
     # Keenable delivers only to HTTPS; without it, "check now" polls instead.
-    hook = f"{base}/api/webhooks/keenable/{pid}" if base.startswith("https://") else None
-    monitor_id, secret = await keenable.create_monitor(f"postharmonic-{pid}", question, hook)
+    hook = f"{base}/api/webhooks/keenable/{project_id}" if base.startswith("https://") else None
+    monitor_id, secret = await keenable.create_monitor(f"postharmonic-{project_id}", query, hook)
     with Session(get_engine()) as s:
-        project = s.get(ProjectRow, pid)
+        project = s.get(ProjectRow, project_id)
         project.monitor_id, project.monitor_secret = monitor_id, secret
+        project.watch_query = query
         s.commit()
+
+
+@DBOS.step()
+async def create_monitor_step(run_id: str) -> None:
+    """The watch starts once the run has findings."""
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        if run.status != "done":
+            return
+        project_id = run.project_id
+    await create_watch(project_id)
 
 
 @DBOS.workflow()

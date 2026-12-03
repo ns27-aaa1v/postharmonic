@@ -1,7 +1,8 @@
 import asyncio
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 from dbos import DBOS, SetWorkflowID
@@ -38,6 +39,8 @@ from app.workflows import prepare_project, run_project
 
 # contracts.md 5.3: two runs share the one GPU box and the Boat account.
 MAX_CONCURRENT_RUNS = 2
+WATCH_POLLS = 7  # 3 s apart
+WATCH_SEARCH_DAYS = 14
 
 router = APIRouter(prefix="/api")
 
@@ -240,18 +243,36 @@ async def check_watch(project_id: str) -> Project:
         return _fixture(project_id)
     with Session(get_engine()) as s:
         row = _row(s, project_id)
-        monitor_id, question = row.monitor_id, row.question
+        monitor_id, question, watch_query = row.monitor_id, row.question, row.watch_query
+        mapped = {src.get("url") for src in row.sources or []}
     if not monitor_id:
         raise HTTPException(409, "this project has no watch; it starts when a run finishes")
     await keenable.trigger(monitor_id)
     # A fresh monitor can take seconds to find anything (monitor spike), so wait a little.
     found: list = []
-    for _ in range(7):
+    for _ in range(WATCH_POLLS):
         found = await keenable.results(monitor_id, limit=10)
         if found:
             break
         await asyncio.sleep(3)
-    await store_hits(project_id, question, found)
+    if found:
+        await store_hits(project_id, question, found)
+    else:
+        # Monitors report only what appears after they were made, so a new watch is empty.
+        since = (datetime.now(UTC) - timedelta(days=WATCH_SEARCH_DAYS)).isoformat(
+            timespec="seconds"
+        )
+        recent = await keenable.search(watch_query or question, 8, published_after=since)
+        recent = [
+            SimpleNamespace(
+                id=None,
+                text=r.get("snippet"),
+                **{k: r.get(k) for k in ("url", "title", "published_at")},
+            )
+            for r in recent
+            if r.get("url") not in mapped
+        ]
+        await store_hits(project_id, question, recent, found_by="search")
     with Session(get_engine()) as s:
         row = _row(s, project_id)
         row.watch_checked_at = datetime.now(UTC)
@@ -264,7 +285,9 @@ def _hit_id(project_id: str, result) -> str:
     return f"{project_id}:{key}"[:64]
 
 
-async def store_hits(project_id: str, question: str, results: list) -> None:
+async def store_hits(
+    project_id: str, question: str, results: list, found_by: str = "monitor"
+) -> None:
     """Upserts Keenable monitor results as hits; only new hits pay for a triage call."""
     with Session(get_engine()) as s:
         new = [r for r in results if r.url and s.get(WatchHitRow, _hit_id(project_id, r)) is None]
@@ -298,6 +321,7 @@ async def store_hits(project_id: str, question: str, results: list) -> None:
                     title=r.title or r.url,
                     published_at=published,
                     relevance_note=note if isinstance(note, str) else "",
+                    found_by=found_by,
                 )
             )
         s.commit()

@@ -23,9 +23,12 @@ async def _post(path: str, body: dict) -> dict:
     raise AssertionError("unreachable")
 
 
-async def search(query: str, n: int = 8) -> list[dict]:
-    """Results carry title, url, snippet, published_at."""
-    body = await _post("/v1/search", {"query": query, "mode": "pro", "max_results": n})
+async def search(query: str, n: int = 8, published_after: str | None = None) -> list[dict]:
+    """Results carry title, url, snippet, published_at. published_after is RFC 3339."""
+    req = {"query": query, "mode": "pro", "max_results": n}
+    if published_after:
+        req["published_after"] = published_after
+    body = await _post("/v1/search", req)
     return body.get("results", [])
 
 
@@ -53,7 +56,12 @@ def _sdk() -> Keenable:
 
 async def create_monitor(name: str, query: str, webhook_url: str | None) -> tuple[str, str | None]:
     """Returns the monitor id and its webhook secret, which Keenable shows only on create."""
-    kwargs: dict = {"name": name, "search": {"query": query, "max_results": 8}}
+    # Without a schedule a monitor runs only when triggered; Keenable's minimum spacing is 10m.
+    kwargs: dict = {
+        "name": name,
+        "search": {"query": query, "max_results": 8},
+        "schedule": {"type": "interval", "value": "30m"},
+    }
     if webhook_url:
         kwargs["webhook"] = {"url": webhook_url, "events": ["monitor.result.found"]}
     m = await asyncio.to_thread(_sdk().monitors.create, **kwargs)

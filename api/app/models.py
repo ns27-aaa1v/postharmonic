@@ -24,6 +24,7 @@ class ProjectRow(Base):
     findings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     monitor_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     monitor_secret: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    watch_query: Mapped[str | None] = mapped_column(Text, nullable=True)
     watch_checked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -71,6 +72,7 @@ class WatchHitRow(Base):
     title: Mapped[str] = mapped_column(Text)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     relevance_note: Mapped[str] = mapped_column(Text, default="")
+    found_by: Mapped[str] = mapped_column(String(8), default="monitor")  # monitor | search
     follow_up_project_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 

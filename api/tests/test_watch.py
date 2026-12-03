@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app import llm, routes
+from app import fixtures, llm, routes
 from app.clients import keenable
 from app.db import get_engine
 from app.main import app
@@ -22,6 +22,7 @@ def client(database, monkeypatch):
         return f"note on {title}"
 
     monkeypatch.setattr(llm, "triage", triage)
+    monkeypatch.setattr(routes, "WATCH_POLLS", 1)
     with TestClient(app) as c:
         yield c
 
@@ -137,3 +138,38 @@ def test_keenable_webhook_verifies_and_stores_the_hit(client):
     assert [(h["title"], h["relevance_note"]) for h in hits] == [
         ("Pushed paper", "note on Pushed paper")
     ]
+
+
+def test_empty_monitor_falls_back_to_a_dated_search(client, monkeypatch):
+    seen = {}
+
+    async def trigger(mid):
+        pass
+
+    async def results(mid, limit=10):
+        return []
+
+    async def search(query, n=8, published_after=None):
+        seen.update(query=query, published_after=published_after)
+        return [
+            {
+                "url": "https://new.test/1",
+                "title": "Fresh paper",
+                "published_at": "2026-12-01T00:00:00Z",
+            },
+            {"url": "https://mapped.test/s1", "title": "Already mapped"},
+        ]
+
+    monkeypatch.setattr(keenable, "trigger", trigger)
+    monkeypatch.setattr(keenable, "results", results)
+    monkeypatch.setattr(keenable, "search", search)
+    pid = _done_project()
+    with Session(get_engine()) as s:
+        row = s.get(ProjectRow, pid)
+        row.watch_query = "LoRA rank fine-tuning"
+        src = fixtures.SOURCES[0].model_dump(mode="json")
+        row.sources = [{**src, "url": "https://mapped.test/s1"}]
+        s.commit()
+    hits = client.post(f"/api/projects/{pid}/watch/check").json()["watch"]["hits"]
+    assert [(h["title"], h["found_by"]) for h in hits] == [("Fresh paper", "search")]
+    assert seen["query"] == "LoRA rank fine-tuning" and seen["published_after"].startswith("20")

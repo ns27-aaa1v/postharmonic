@@ -128,3 +128,14 @@ async def triage(question: str, title: str, text: str) -> str:
         model_settings={**_LOW, "max_tokens": 2000},
     )
     return out.output
+
+
+async def watch_topic(question: str) -> str:
+    """A 2-5 word topic for a monitor: a specific query catches no new papers in a day."""
+    agent = Agent(
+        _model(get_settings().cheap_model),
+        output_type=str,
+        instructions="Name the research topic of this question in 2 to 5 words, as a search query for new papers, e.g. 'LoRA rank fine-tuning'. Reply with the query only.",
+    )
+    out = (await agent.run(question, model_settings={**_LOW, "max_tokens": 2000})).output
+    return out.strip().strip("\"'")[:80] or question
