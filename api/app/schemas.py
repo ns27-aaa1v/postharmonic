@@ -183,7 +183,7 @@ class Project(ProjectSummary):
 class Event(BaseModel):
     seq: int
     ts: datetime
-    source: Literal["agent", "run"]
+    source: Literal["agent", "run", "web"]  # web: the API's own log of ph web calls
     type: str
     message: str
     experiment_id: str | None = None

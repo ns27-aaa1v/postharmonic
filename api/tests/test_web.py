@@ -132,3 +132,18 @@ def test_keenable_failure_is_502_with_its_message(client, monkeypatch):
     monkeypatch.setattr(keenable, "search", broken)
     r = client.post("/api/runs/r1/web/search", json={"query": "q"}, headers=_auth())
     assert r.status_code == 502 and "Feature not enabled" in r.json()["detail"]
+
+
+def test_every_web_call_is_logged_by_the_api_itself(client):
+    # The agent holds PH_RUN_TOKEN and could curl this route around ph web, so the API's own
+    # record, not jobs.jsonl alone, is what shows which web data the run saw.
+    client.post(
+        "/api/runs/r1/web/search",
+        json={"query": "LoRA", "as_of": "2025-06-01T00:00:00Z"},
+        headers=_auth(),
+    )
+    client.post("/api/runs/r1/web/fetch", json={"url": "https://a.test"}, headers=_auth())
+    events = [e for e in client.get("/api/projects/p1/events").json() if e["source"] == "web"]
+    assert [e["type"] for e in events] == ["web", "web"]
+    assert "LoRA" in events[0]["message"] and "2025-06-01" in events[0]["message"]
+    assert "https://a.test" in events[1]["message"]
