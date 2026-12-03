@@ -43,6 +43,10 @@ A model saying it is done never ends a run. Code does:
 | Boat | One VM per run, where Claude Code and `ph` do the work |
 | Halo (White Circle) | LoRA SFT on the H100 |
 
+## Use it from Claude
+
+An MCP server lets Claude Code, Claude Desktop or Codex drive the deployed site: ask, approve, follow the run and read the findings from the chat. Install steps are in [tools/README.md](tools/README.md).
+
 ## Run it locally
 
 Requires Docker, [uv](https://docs.astral.sh/uv/) and [just](https://just.systems). Copy `api/.env.example` to `api/.env` and fill in the keys it lists, then:
