@@ -25,7 +25,7 @@ flowchart TB
   W -->|/api| API
 
   subgraph CPU[Verda CPU instance, Caddy HTTPS]
-    API[FastAPI + DBOS<br/>prepare_project, run_project, run_track x N,<br/>job scheduler, agent gateway, LLM gateway, market]
+    API[FastAPI + DBOS<br/>prepare_project, run_project, run_track x N,<br/>job scheduler, run gateway /api/runs, LLM gateway, market]
     PG[(Postgres 16<br/>projects, tracks, jobs, board, ledger,<br/>listings, licenses, dbos)]
     ART[/srv/artifacts/]
     API --- PG
@@ -46,7 +46,7 @@ flowchart TB
     T3[Track T3<br/>agent harness + ph + MuJoCo]
   end
 
-  T1 & T2 & T3 -->|HTTPS + run token:<br/>search, fetch, board, jobs, LLM, publish| API
+  T1 & T2 & T3 -->|HTTPS /api/runs + run token:<br/>ph web, board, jobs, LLM, publish| API
   T1 & T2 & T3 -->|ssh forced command + job token| GPU
 
   subgraph GPU[Verda GPU pool: 1 warm box, more booted on demand, 4 shares per GPU]
@@ -58,7 +58,7 @@ flowchart TB
 
 | Service | Role |
 |---|---|
-| Verda CPU | API, Postgres, web build, artifact store, public HTTPS for webhooks and the agent gateway |
+| Verda CPU | API, Postgres, web build, artifact store, public HTTPS for webhooks and the run gateway (`/api/runs/*`) |
 | Verda GPU pool | Starts with one warm GPU (4 shares, ¼ GPU each); the autoscaler boots more boxes of whatever type is in stock when the queue backs up. Shares are leased per job. Shared datasets and outputs |
 | Verda Inference | Every control-plane LLM call, and the research agents when the user picks the platform model |
 | Boat | One VM per track: the agent researches, writes code, simulates and dispatches GPU jobs |
@@ -89,7 +89,7 @@ Control-plane calls go through one Pydantic AI client with typed outputs and are
 2. **Map** (target under 20 seconds). Verda writes 3 queries, Keenable search returns candidates, and 8 concurrent Keenable fetches with `content.prompt` extract each source's claim, method, key numbers and, for architecture papers, `arch_spec`. Sources appear as they land.
 3. **Plan.** The planner returns hypotheses, 1 to 4 tracks (each with its kind, experiments and estimates), the GPU quota in shares with a one-line reason, and the price. The user picks the agent model. Mapping and planning are free.
 4. **Approve.** If credits cover the reserve, the hold is placed and the run starts. If not, approve returns 402 and the page offers the smallest pack that covers the shortfall; CREEM checkout opens, the test card pays, the return page waits for the grant and approves again.
-5. **Run.** One lane per track: VM status, the live agent log, its Keenable searches, its GPU jobs (queued, running, done) and its spend. Beside the lanes are the board and a grid of the 16 GPU shares filling and draining. Proposals for new tracks appear with their decision.
+5. **Run.** One lane per track: VM status, the live agent log, its `ph web` calls, its GPU jobs (queued, running, done) and its spend. Beside the lanes are the board and a grid of the 16 GPU shares filling and draining. Proposals for new tracks appear with their decision.
 6. **Findings.** A verdict per hypothesis, a chart of each experiment's metric against its baseline, the synthesized report with citations, and next directions. Credits settle; the ledger shows the hold, the charge and the release. Each model or dataset the run produced appears with its card and a Publish button.
 7. **Sell.** The owner sets a price and publishes; the listing appears in `/market`. A buyer pays through CREEM checkout and downloads with their license key.
 8. **Watch.** The project's Keenable Monitor lists hits, each with a relevance note and a "Start follow-up" button.
@@ -137,7 +137,7 @@ GPUs are leased per job, not per track, because an agent spends most of its time
 
 A job's life:
 
-1. `ph gpu --shares 2 --async <exp> -- cmd` calls `POST /api/agent/jobs`. The job is `queued`.
+1. `ph gpu --shares 2 --async <exp> -- cmd` calls `POST /api/runs/{run}/jobs`. The job is `queued`.
 2. A DBOS scheduler workflow, woken on every new or finished job, places queued jobs round-robin across tracks, within the run's `gpu_quota_shares`, best fit: 1 to 3 shares on one GPU, 4 or more on whole adjacent GPUs. The assignment is written in one transaction with `FOR UPDATE SKIP LOCKED`.
 3. The job becomes `assigned` with `{box, devices, mem_fraction, job_token}`; the token is an HMAC over `job_id:box:devices:expiry`. `ph` long-polls for it.
 4. `ph` ships the experiment over SSH to `run-job run <job_token>`. `run-job` verifies the token and runs `docker run --gpus '"device=N"' -e PH_MEM_FRACTION=...`. No valid token, no job.
@@ -168,27 +168,27 @@ The user picks the research agent's model per run, on the plan page:
 
 Fixed contracts make the harness swappable:
 
-1. **Tools are a CLI.** Everything an agent does on the platform is a `ph` command: `search`, `fetch`, `post`, `board`, `wait-data`, `propose`, `gpu`, `wait`, `put-data`, `publish`. Any harness that runs shell commands can use it.
+1. **Tools are a CLI.** Everything an agent does on the platform is a `ph` command: `web search`, `web fetch`, `post`, `board`, `wait-data`, `propose`, `gpu`, `wait`, `put-data`, `publish`. Any harness that runs shell commands can use it.
 2. **Instructions are a file:** `BRIEF.md`, the same for every harness.
 3. **Output is a file contract:** `events.jsonl` (through `ph`), `results.json`, `report.md`; `run.sh` always appends `done`.
-4. **Adapters are the pluggable middle.** `harness/agents/<name>/start.sh` (today `claude-code` and `pi`) starts the agent headless with the brief, a turn cap and its built-in web tools disabled; points its LLM base URL at the gateway with `PH_TOKEN` as the key (`ANTHROPIC_BASE_URL` for Claude Code, a custom provider in `models.json` for pi); and maps its JSON stream to the common `agent.jsonl` line `{ts, kind: text | tool_call | usage, text}`, tool inputs cut to 500 characters. `run.sh` picks the adapter from `PH_HARNESS`.
+4. **Adapters are the pluggable middle.** `harness/agents/<name>/start.sh` (today `claude-code` and `pi`) starts the agent headless with the brief, a turn cap and its built-in web tools disabled; points its LLM base URL at the gateway with `PH_RUN_TOKEN` as the key (`ANTHROPIC_BASE_URL` for Claude Code, a custom provider in `models.json` for pi); and maps its JSON stream to the common `agent.jsonl` line `{ts, kind: text | tool_call | usage, text}`, tool inputs cut to 500 characters. `run.sh` picks the adapter from `PH_HARNESS`.
 
 ### LLM gateway
 
-`POST /api/agent/llm/openai/v1/chat/completions` and `POST /api/agent/llm/anthropic/v1/messages`, both streaming (SSE passthrough with httpx). Auth is the track's `PH_TOKEN`. The gateway forwards with the platform's Verda key or the user's decrypted key, reads token usage from each response, records a `usage` event and adds it to the track's spend. Platform runs get 402 when the track's inference budget is spent. BYOK runs have a turn cap and a token cap per track.
+`POST /api/runs/{run}/llm/openai/v1/chat/completions` and `POST /api/runs/{run}/llm/anthropic/v1/messages`, both streaming (SSE passthrough with httpx; Caddy flushes `/api/runs/*` at once). Auth is the track's `PH_RUN_TOKEN`. The gateway forwards with the platform's Verda key or the user's decrypted key, reads token usage from each response, records a `usage` event and adds it to the track's spend. Platform runs get 402 when the track's inference budget is spent. BYOK runs have a turn cap and a token cap per track.
 
 BYOK keys are entered in the UI (`POST /api/provider-keys`), stored encrypted with Fernet under a server secret, never returned, and deletable. Because keys stay in the API, a compromised agent can spend only up to its cap and cannot take the key, which matters most for the shared platform key.
 
-## Agent gateway: Keenable search and the board
+## Run gateway: `/api/runs/{run}/…`, built on `ph web`
 
-The VMs make outbound HTTPS calls to `/api/agent/*` with `PH_TOKEN`, an HMAC over `run_id:track_id:expiry`, rejected once the run has ended.
+Every call from a VM goes to one route family the API already serves for `ph web` (contracts 4.5): `/api/runs/{run_id}/…`, outside basic auth, with a bearer token as the only credential. The pivot extends it rather than adding a second gateway.
 
-- `ph search "<q>" [--recent 30d]` → `POST /api/agent/search` → Keenable `/v1/search`.
-- `ph fetch <url> [--prompt "..."]` → `POST /api/agent/fetch` → Keenable `/v1/fetch` with `content.prompt`.
-- Each call is a run event (`search` or `fetch`) and counts against the track's search budget; past it, 402.
-- Sources an agent fetches join the project's sources as `S9`, `S10` and so on, with `found_by` set to the track, so the report cites them.
-- Board: `ph post <kind> "<text>" [--data name]` and `ph board [--since N]` through `/api/agent/board`; `ph wait-data <name> --timeout 600` polls until a `dataset` post with that name exists. Kinds: `finding`, `dataset`, `request`, `warning`, `proposal`.
-- `BRIEF.md`: "Search with `ph search` before designing anything; cite what you use; read the board before every GPU job."
+- **Token.** `PH_RUN_TOKEN` is a random token stored on the track's row (today on the run's row, which is track T1). It works only while its track is starting or running, and it names the track, so every call, job and board post is attributed to it. `PH_API_URL` and `PH_RUN_ID` come with it at launch.
+- **Web, as built.** `ph web search QUERY [--as-of DATE] [--n N]` and `ph web fetch URL [--as-of DATE]` call `POST /api/runs/{run}/web/search` and `/web/fetch`, which call Keenable search and fetch, or Keenable's Time Machine with `--as-of`. Each call is a job of kind `web` whose output file (`/work/web/W<k>.json` or `.md`) carries its sha256. Web results are not sources: they are not cited as `[S#]`, and numbers come only from `ph metric`. The pivot keeps that rule, because `ph finish` checks provenance against it.
+- **Limits and price.** At most 30 web calls per track, counted atomically (429 after that). Settle charges `ceil(web_calls / 10)` credits per track from the same counter.
+- **Board.** `ph post <kind> "<text>" [--data name]` and `ph board [--since N]` through `GET|POST /api/runs/{run}/board`; `ph wait-data <name> --timeout 600` polls until a `dataset` post with that name exists. Kinds: `finding`, `dataset`, `request`, `warning`, `proposal`.
+- **The rest of the family.** `POST /api/runs/{run}/proposals`, `POST /api/runs/{run}/jobs` with `GET /jobs/{id}` (long-poll) and `POST /jobs/{id}/finish`, `POST /api/runs/{run}/publish`, and the LLM gateway at `/api/runs/{run}/llm/…`.
+- `BRIEF.md`: "Search with `ph web search` before designing anything; read the papers you build from; read the board before every GPU job."
 
 ## Experiment kinds and templates
 
@@ -216,8 +216,8 @@ Templates are known-good code. Agents copy them and change named parts only.
 | BYOK inference | 0 | 0 | — |
 
 - Map, plan and control-plane LLM calls are free.
-- Approve holds `reserve = ceil(1.2 × (5 × tracks + 0.5 × est_share_minutes + ceil(est_searches / 10) + inference_credits(est_tokens))) + spawn_allowance`.
-- Settle charges `5 × finished_tracks + ceil(0.5 × share_minutes) + ceil(searches / 10) + inference_credits(tokens)` and releases the rest. A failed track is not charged its 5-credit base. Rounding happens once, at settle. Credits are integers, and a charge never exceeds the hold.
+- Approve holds `reserve = ceil(1.2 × (5 × tracks + 0.5 × est_share_minutes + ceil(est_web_calls / 10) + inference_credits(est_tokens))) + spawn_allowance`.
+- Settle charges `5 × finished_tracks + ceil(0.5 × share_minutes) + ceil(web_calls / 10) + inference_credits(tokens)` and releases the rest. A failed track is not charged its 5-credit base. Rounding happens once, at settle. Credits are integers, and a charge never exceeds the hold.
 - The run page shows live spend per track.
 
 Ledger rows in Postgres have kinds `grant`, `hold`, `release`, `charge`, `sale` and `fee`; `available = granted − charged − held`. CREEM is called for grant (verified checkout webhook) and consume (at settle), each with an idempotency key (the checkout id; the run id plus `settle`). If CREEM's credits API fails its spike, the ledger stays local and CREEM keeps checkout.
@@ -226,7 +226,7 @@ All prices live in one settings block; `GET /api/credits` returns packs and `GET
 
 ## Marketplace
 
-- **Agents draft.** `ph publish <model|dataset> <path> --title "..." --summary "..."` registers an artifact (weights in `/data/out/<run_id>/`, a dataset in `/data/shared/<run_id>/`) through `POST /api/agent/publish`. Agents cannot set a price or make a listing live.
+- **Agents draft.** `ph publish <model|dataset> <path> --title "..." --summary "..."` registers an artifact (weights in `/data/out/<run_id>/`, a dataset in `/data/shared/<run_id>/`) through `POST /api/runs/{run}/publish`. Agents cannot set a price or make a listing live.
 - **The owner publishes.** At the end of a run `collect_artifacts` copies each artifact to `/srv/artifacts/<id>/` with its sha256 (500 MB cap), and DeepSeek Flash writes its card from `results.json` and the sources. On Findings the owner sets a price and publishes; the API creates a CREEM product (`POST /v1/products`, one-time price, license keys if the spike confirms them).
 - **The buyer purchases.** `/market` lists listings with their cards, metrics and source projects. Buy opens a CREEM checkout; the verified CREEM webhook, routed by product, creates a license row.
 - **Download.** `GET /api/market/listings/{id}/download?key=...` checks the license (through CREEM's license validation if available, otherwise the API's own token issued on the webhook) and streams the file.
@@ -255,7 +255,7 @@ There are no user accounts. One demo account owns every project and one CREEM cu
 
 | Piece | Path | Does |
 |---|---|---|
-| Launcher | `api/app/runs/launcher.py` | Forks the base VM (`ttlSeconds` 3600 backstop), uploads `plan.json`, `BRIEF.md` and the templates through Boat's command API, sets `PH_TOKEN`, `PH_API`, `PH_HARNESS`, `PH_MODEL`, the GPU SSH key, and starts `run.sh` detached |
+| Launcher | `api/app/runs/launcher.py` | Forks the base VM (`ttlSeconds` 3600 backstop), uploads `plan.json`, `BRIEF.md` and the templates through Boat's command API, sets `PH_RUN_TOKEN` (per track), `PH_API_URL`, `PH_RUN_ID`, `PH_HARNESS`, `PH_MODEL`, the GPU SSH key, and starts `run.sh` detached |
 | Poller | `api/app/runs/poller.py` | Tails `agent.jsonl` and `events.jsonl` per track from stored byte offsets, only up to the last newline; `seq` is the line number; folds events into the track |
 | `run.sh` | `harness/run.sh` | Runs the adapter for `PH_HARNESS` as a non-root user, then always appends `done` with the exit code |
 | Adapters | `harness/agents/{claude-code,pi}/start.sh` | Start the agent, point it at the LLM gateway, normalize its stream |
@@ -273,7 +273,7 @@ Optional after the path works: the run page embeds a VM's live desktop through `
 
 ### API contract
 
-The API lane writes Pydantic response models and one fixture per project state first, and serves fixtures before handlers are real. `openapi.json` is committed after every endpoint change; the web repo regenerates its client from it. Agent gateway routes are excluded from `openapi.json`.
+The API lane writes Pydantic response models and one fixture per project state first, and serves fixtures before handlers are real. `openapi.json` is committed after every endpoint change; the web repo regenerates its client from it. Run gateway routes are excluded from `openapi.json`.
 
 | Method and path | Does |
 |---|---|
@@ -298,15 +298,15 @@ The API lane writes Pydantic response models and one fixture per project state f
 | `GET /api/market/listings/{id}/download?key=` | Licensed download |
 | `POST /api/webhooks/creem` | Verifies `creem-signature` on the raw body; grants credits from the pack table or creates a license, by product |
 | `POST /api/webhooks/keenable/{project_id}` | Verifies the Standard Webhooks signature, stores the hit |
-| Agent gateway (`PH_TOKEN`) | `POST /api/agent/search`, `/fetch`, `GET|POST /api/agent/board`, `POST /api/agent/proposals`, `POST /api/agent/jobs`, `GET /api/agent/jobs/{id}`, `POST /api/agent/jobs/{id}/finish`, `POST /api/agent/publish`, `/api/agent/llm/{openai,anthropic}/...` |
+| Run gateway (`PH_RUN_TOKEN`) | `POST /api/runs/{run}/web/search`, `/web/fetch` (built), `GET|POST /api/runs/{run}/board`, `POST /api/runs/{run}/proposals`, `POST /api/runs/{run}/jobs`, `GET /api/runs/{run}/jobs/{id}`, `POST /api/runs/{run}/jobs/{id}/finish`, `POST /api/runs/{run}/publish`, `/api/runs/{run}/llm/{openai,anthropic}/...` |
 
 Response shapes (minimum fields):
 
 - project: `id, question, status, failure | null, parent_id, origin_hit_id, created_at`
-- `sources[]`: `id` (`S1`…), `url, title, published_at, claim, method, key_numbers, quote, arch_spec | null, found_by (map | track_id)`
-- `plan`: `hypotheses[] {id, text}`, `tracks[] {id, title, kind, hypothesis_ids, experiments[] {id, title, measures}, depends_on[], est_share_minutes, est_searches, est_tokens}`, `gpu_quota_shares, gpu_quota_reason, est_credits, reserve_credits`
+- `sources[]`: `id` (`S1`…), `url, title, published_at, claim, method, key_numbers, quote, arch_spec | null`
+- `plan`: `hypotheses[] {id, text}`, `tracks[] {id, title, kind, hypothesis_ids, experiments[] {id, title, measures}, depends_on[], est_share_minutes, est_web_calls, est_tokens}`, `gpu_quota_shares, gpu_quota_reason, est_credits, reserve_credits`
 - `run`: `status, started_at, ended_at, agent {mode, provider, model}, gpu_quota_shares, gpu_budget_share_minutes, spawn_allowance_credits, credits_reserved, credits_charged, tracks[], proposals[]`
-- track: `id, title, kind, status, vm_status, stalled, last_event_at, share_minutes, searches, tokens_in, tokens_out, inference_credits, experiments[] {id, status, metrics[] {name, value, baseline}}, jobs[] {id, exp, shares, status, devices[], queued_at, started_at, ended_at}`
+- track: `id, title, kind, status, vm_status, stalled, last_event_at, share_minutes, web_calls, tokens_in, tokens_out, inference_credits, experiments[] {id, status, metrics[] {name, value, baseline}}, jobs[] {id, exp, shares, status, devices[], queued_at, started_at, ended_at}`
 - proposal: `id, from, text, kind, est_credits, status (pending | accepted | merged | as_jobs | rejected | needs_approval | deferred), decision_reason, spawned_track_id`
 - `findings`: `hypotheses[] {id, verdict, evidence}`, `experiments[] {id, track_id, metrics[]}`, `report_md, next_directions[]`
 - `artifacts[]`: `id, track_id, kind, title, size, sha256, card_md, listing_id | null`
@@ -319,7 +319,7 @@ Response shapes (minimum fields):
 
 Opening line: "postharmonic is a research platform that starts from the infrastructure, not the model: agents in parallel sandboxes read the web through Keenable, build the architecture a paper proposes from scratch, train it on a shared GPU pool, and pay for everything through CREEM — and what they build, you can sell."
 
-1. **Golden arch run:** "Does differential attention lower TinyStories validation loss against a standard transformer at about 10M parameters, at an equal token budget?" T1 trains the baseline, T2 builds the variant from the paper it found through `ph search` and `ph fetch`. Each sweeps learning rates as quarter-GPU jobs. The best model is drafted as a listing.
+1. **Golden arch run:** "Does differential attention lower TinyStories validation loss against a standard transformer at about 10M parameters, at an equal token budget?" T1 trains the baseline, T2 builds the variant from the paper it read through `ph web search` and `ph web fetch`. Each sweeps learning rates as quarter-GPU jobs. The best model is drafted as a listing.
 2. **Agent comparison:** the same question with BYOK Claude through Claude Code, compared on Findings: verdicts, cost, time.
 3. **Sim run:** "Does a transformer dynamics model trained on friction-randomized Hopper rollouts stay accurate at unseen friction?" Two sim tracks produce data; T3 trains on both and compares.
 4. **Money path, live:** approve on an account short of credits → 402 → CREEM pack checkout → the run starts and the spend meter climbs. Then publish the golden model for €5, buy it in a second browser through CREEM checkout and download it with its license key.
@@ -332,11 +332,11 @@ Golden runs are real runs of the real path, never repaired by hand. A 60-second 
 - Webhook handlers read the raw body, verify with `hmac.compare_digest` (Keenable: `verify_webhook`, which also checks the 5-minute window) and deduplicate on the event id.
 - Model output and agent output are untrusted. The plan, coordinator decisions and `results.json` are validated against Pydantic models. An invalid plan is regenerated once, then the project fails; an invalid `results.json` fails that track and the page shows its raw report.
 - Credits are granted only from the server-side pack table; licenses only from verified webhooks for known products.
-- Tokens: `PH_TOKEN` expires at the run cap and is rejected after the run ends; job tokens expire with the job.
+- Tokens: `PH_RUN_TOKEN` works only while its track is starting or running; job tokens expire with the job.
 
 ## Security
 
-- Caddy basic auth protects everything except `/api/webhooks/*`, `/api/agent/*` (token auth), `/market` and `/api/market/*`.
+- Caddy basic auth protects everything except `/api/webhooks/*`, `/api/runs/*` (run token), `/market` and `/api/market/*`.
 - No service key enters a VM; the gateways hold them. BYOK keys are Fernet-encrypted at rest and never returned or logged.
 - The GPU SSH key reaches only the forced command, and every job needs a valid job token. Docker on the GPU box amounts to root for jobs; accepted for one demo account and stated in the README.
 - The Anthropic key and Verda key are created for the event with spend limits and rotated afterwards.
@@ -406,7 +406,7 @@ Infra lane:
 
 - Unit:
   - Pricing and settle: per track, per share-minute, per search, per token, rounding, failed tracks, never above the hold.
-  - Tokens: `PH_TOKEN` expiry and end-of-run rejection; job tokens and device checks in `run-job`.
+  - Tokens: `PH_RUN_TOKEN` rejection after its track ends; job tokens and device checks in `run-job`.
   - Gateways: 402 at each budget; correct upstream and key per agent mode; no key in any response or log.
   - Scheduler: no double-booking under races; packing and whole-GPU placement; round-robin fairness; quota; stale-job sweep.
   - Spawning: exactly one track per accepted proposal across a restart; `needs_approval`, `deferred`, `as_jobs`, `merged`; the 4-live and 6-total caps.
@@ -427,7 +427,7 @@ Infra lane:
 8. The live board (tracks run independently).
 9. The Keenable webhook (Watch reads results after a trigger); follow-up projects; component sources beyond shadcn/ui and one other.
 
-Never cut: two parallel tracks building a model from scratch on real GPUs; agent searches through Keenable paid from CREEM credits; checkout to grant to gated run to settled ledger; publish, buy and download of one artifact through CREEM; the sourced map.
+Never cut: two parallel tracks building a model from scratch on real GPUs; agent web calls through Keenable (`ph web`) paid from CREEM credits; checkout to grant to gated run to settled ledger; publish, buy and download of one artifact through CREEM; the sourced map.
 
 ## Out of scope
 

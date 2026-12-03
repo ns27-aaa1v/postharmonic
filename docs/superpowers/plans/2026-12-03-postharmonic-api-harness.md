@@ -21,7 +21,7 @@
 - Run cap 25 minutes wall clock; stall flag after 5 minutes without an event; heartbeat every 30 seconds during GPU jobs.
 - Webhooks verify signatures on the raw body before parsing and deduplicate on the event id.
 - Credits are granted only from the server-side pack table; licenses only for known products from verified webhooks.
-- No service or LLM key ever enters a VM. VMs hold `PH_TOKEN` and per-job tokens only.
+- No service or LLM key ever enters a VM. VMs hold `PH_RUN_TOKEN` (one per track) and per-job tokens only.
 - Operation IDs are the handler function names (the web client is named after them).
 - One uvicorn worker. No `--workers`.
 - No product code was written before today; kit files enter as fresh commits, credited in the README.
@@ -46,16 +46,16 @@ The spec is the source of truth. Per task:
 
 | Task | Change |
 |---|---|
-| 1 Kit setup | Add `cryptography` to the API deps. Settings gain `PH_TOKEN_SECRET`, `JOB_TOKEN_SECRET`, `FERNET_KEY`, `API_PUBLIC_URL`, the platform model price table |
+| 1 Kit setup | Add `cryptography` to the API deps. Settings gain `JOB_TOKEN_SECRET`, `FERNET_KEY`, `API_PUBLIC_URL`, the platform model price table |
 | 2 Contract | Models and fixtures for: `plan.tracks[]`, `gpu_quota_shares`; `run.tracks[]` with `jobs[]`, spend fields, `proposals[]`, `agent`; sources `arch_spec`, `found_by`; board posts; artifacts; listings; `GET /api/gpus`, `/api/agent-models`, `/api/provider-keys`; per-track event cursor. Fixture states add a running project with 3 tracks, packed jobs, a pending proposal, and a done project with a published listing |
 | 3 Spikes | Replace with the spike list in the spec (DBOS child workflows and `send`/`recv`; CREEM products and licenses; Boat 4 VMs and outbound HTTPS; pi + Kimi and Claude Code through a stub gateway; 4× H100, MPS packing, MIG) |
 | 4 Pricing and ledger | New formulas above; ledger kinds add `sale` and `fee`; tests for each term, failed tracks, rounding once, spawn allowance top-up |
 | 5 CREEM and webhooks | Add CREEM product creation and listing checkout; the webhook routes by product to a credit grant or a license; license validation (or own token). Keenable webhook unchanged |
 | 6 Map and plan | Fetch prompt adds `arch_spec`; the planner emits tracks, kinds, `depends_on`, estimates and `gpu_quota_shares` with a reason; validation caps tracks at 4 and shares at 16, regenerates once |
-| 7 Harness and GPU | `ph` gains `search`, `fetch`, `post`, `board`, `wait-data`, `propose`, `gpu --shares --async`, `wait`, `put-data`, `publish`, all over HTTPS to the gateway with `PH_TOKEN`; the in-VM budget logic is removed (the scheduler owns it). `run.sh` dispatches to `harness/agents/{claude-code,pi}/start.sh`. `BRIEF.md` per kind with the share-size table and "launch jobs, not tracks". `run-job` verifies job tokens, pins `--gpus` and `PH_MEM_FRACTION`, adds `put`, drops the global lock. Templates `arch/`, `sim/`, `posttrain/` |
+| 7 Harness and GPU | `ph` keeps the built `web search` and `web fetch` (contracts 4.5) and gains `post`, `board`, `wait-data`, `propose`, `gpu --shares --async`, `wait`, `put-data`, `publish`, all over HTTPS to `/api/runs/{run}/…` with `PH_RUN_TOKEN`; the in-VM budget logic is removed (the scheduler owns it). `run.sh` dispatches to `harness/agents/{claude-code,pi}/start.sh`. `BRIEF.md` per kind with the share-size table and "launch jobs, not tracks". `run-job` verifies job tokens, pins `--gpus` and `PH_MEM_FRACTION`, adds `put`, drops the global lock. Templates `arch/`, `sim/`, `posttrain/` |
 | 8 Launcher, poller, workflows | `run_project` becomes a parent that starts child `run_track` workflows and runs the proposal loop (`DBOS.recv_async`, `review_proposal`, code guards, spawn); then `synthesize`, `collect_artifacts`, `settle`, `create_monitor`. The poller works per track |
-| 8b (new) GPU scheduler | `gpu_boxes`, `gpu_shares`, `gpu_jobs` tables; the scheduler workflow (round-robin, quota, best fit, `SKIP LOCKED`); job tokens; the stale-job sweep; `/api/agent/jobs*`; `GET /api/gpus` |
-| 8c (new) Gateways | `/api/agent/search`, `/fetch`, `/board`, `/proposals`, `/publish` with `PH_TOKEN` and metering; the LLM gateway (OpenAI- and Anthropic-shaped, SSE passthrough, usage metering, 402); provider keys with Fernet |
+| 8b (new) GPU scheduler | `gpu_boxes`, `gpu_shares`, `gpu_jobs` tables; the scheduler workflow (round-robin, quota, best fit, `SKIP LOCKED`); job tokens; the stale-job sweep; `/api/runs/{run}/jobs*`; `GET /api/gpus` |
+| 8c (new) Gateways | Extend the built `ph web` route family (`api/app/web_proxy.py`): a token per track instead of per run, `ceil(web_calls / 10)` credits at settle, and `/api/runs/{run}/board`, `/proposals`, `/jobs*`, `/publish` with the same token; the LLM gateway at `/api/runs/{run}/llm/…` (OpenAI- and Anthropic-shaped, SSE passthrough, usage metering, 402); provider keys with Fernet |
 | 9 Approve, watch, follow-up | Approve takes `agent` and `spawn_allowance_credits`; proposal approve and reject; manual add track; artifact publish; `/api/market/*` |
 | 10 End to end | The demo in the spec: golden arch run, agent comparison, sim run, money path with publish, buy and download |
 
