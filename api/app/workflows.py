@@ -298,8 +298,9 @@ async def launch_step(run_id: str) -> str:
             "ANTHROPIC_API_KEY": st.anthropic_api_key.get_secret_value(),
             "PH_API_URL": st.public_base_url,
             "PH_RUN_TOKEN": web_token,
-            # A track's GPU jobs take its slice of the pool; a single run takes whole GPUs.
-            "PH_GPU_SHARES": str(max(1, st.gpu_shares // n_tracks)) if n_tracks else "",
+            # A track's GPU jobs take its slice of the pool; a single run takes whole GPUs, so it
+            # sends no shares at all, as before tracks existed.
+            **({"PH_GPU_SHARES": str(max(1, st.gpu_shares // n_tracks))} if n_tracks else {}),
         },
     )
     with Session(get_engine()) as s:
