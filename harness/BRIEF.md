@@ -11,7 +11,7 @@ You run the approved plan in `/work/plan.json`. The run is complete only when `p
 | `/work/plan.json` | The approved hypotheses and experiments. Each experiment names the hypothesis it tests and what it measures. |
 | `/work/sources.json` | The literature map, `S1` to `S8`. `ph sources` lists them with their read depth. |
 | `/work/papers/S#.md` | The full text of each source. |
-| `/work/templates/` | `prep_agnews.py`, `config.yaml`, `score.py`: the experiment files to copy into `/work/exp/<id>/` and adapt. They run only on the GPU box, through `ph gpu`; the exact commands are under "Running an experiment". |
+| `/work/templates/` | `experiment.sh`, `prep_agnews.py`, `config.yaml`, `score.py`: the experiment files to copy into `/work/exp/<id>/` and adapt. They run only on the GPU box, through `ph gpu`; the exact commands are under "Running an experiment". |
 | `/work/exp/<id>/` | One directory per experiment. Jobs run here; files a job writes under `out/` are its outputs. |
 | `/work/results.json` | You write this. Shape below. |
 | `/work/report.md` | You write this. Markdown, with citations. |
@@ -34,13 +34,15 @@ You run the approved plan in `/work/plan.json`. The run is complete only when `p
 
 ## Running an experiment
 
-Data prep, training and scoring all need the GPU box's Halo image, so they run as one chained `ph gpu` command per experiment. A retry is a second job.
+Data prep, training and scoring all need the GPU box's Halo image, so they run as one `ph gpu` job per experiment: `experiment.sh` runs all three. A retry is a second job.
+
+Edit only `lora_r`, `lora_alpha` and sample counts in `config.yaml`, and leave its `./` paths as they are: `experiment.sh` gives Halo a copy with absolute paths, because Halo does not resolve `./` from the experiment directory.
 
 With the AG News templates, LoRA r=8 against the base model (about 90 seconds of GPU time on the H100):
 
 ```bash
 mkdir -p /work/exp/E1 && cp /work/templates/* /work/exp/E1/
-ph gpu E1 -- bash -lc 'mkdir -p data && python prep_agnews.py data 4000 500 && halo launch sft config.yaml && python score.py data/heldout.jsonl r8=out/checkpoint-80 > out/score.json'
+ph gpu E1 -- bash -lc 'bash experiment.sh r8=out/checkpoint-80'
 ```
 
 `out/score.json` holds `base` and `r8`, each with `exact` and `lenient`. Record both metrics from it, with the base model as the baseline:
@@ -53,7 +55,7 @@ ph metric E1 lenient_match <r8.lenient> --from out/score.json --baseline <base.l
 LoRA r=64 against r=8: copy the templates into `/work/exp/E2/`, set `lora_r: 64` and `lora_alpha: 128` in its `config.yaml`, and run it after E1, because it scores E1's adapter, which stays on the GPU box:
 
 ```bash
-ph gpu E2 -- bash -lc 'mkdir -p data && python prep_agnews.py data 4000 500 && halo launch sft config.yaml && python score.py data/heldout.jsonl r64=out/checkpoint-80 r8=../E1/out/checkpoint-80 > out/score.json'
+ph gpu E2 -- bash -lc 'bash experiment.sh r64=out/checkpoint-80 r8=../E1/out/checkpoint-80'
 ```
 
 Record E2's metrics with `r64` as the value and `r8` as the baseline.
