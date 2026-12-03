@@ -147,6 +147,12 @@ Files the agent writes:
 
 Limits: a run that passes 25 minutes of wall-clock time is failed by the API, settled on actual GPU use, and its VM stopped. A run with no event for 5 minutes is flagged stalled; GPU heartbeats keep a healthy job from tripping it. The VM receives the Anthropic key, its run's env and the GPU SSH key; the Keenable key stays in the API.
 
+`run.sh` starts as a Boat detached command (`POST /sandboxes/{id}/commands` with `detached: true`). Claude Code's stream-json is verbose, and Boat caps command output streaming at 8 MiB per waiting stream and 10 MiB an hour compressed, so `run.sh` filters the stream before writing `agent.jsonl`: assistant text, and tool calls with their inputs cut to 500 characters. Tool results are dropped.
+
+Harness choices considered: `boat prompt` also runs Claude Code and streams NDJSON from `GET /sandboxes/{id}/events/stream`, but it sends no event when the prompt finishes and its detached mode is undocumented, so it cannot guarantee the `done` line; `run.sh` can. pi (`@earendil-works/pi-coding-agent`, MIT) can run against Verda Inference through a custom provider in `models.json` and has a JSON RPC mode, so it is the drop-in alternative behind `run.sh` if there is time to compare it; `boat prompt` cannot point at a custom endpoint. Quadrillion's harness is not open source.
+
+Optional, after the path works: the run page embeds the VM's live desktop in an iframe. `POST /sandboxes/{id}/desktop` returns a URL with a token that must be opened within 10 minutes, served by `GET /api/projects/{id}/desktop`.
+
 Known shortcut: `ph` enforces the budget inside the VM, so an agent that hand-crafts an SSH call could run extra jobs; the forced command keeps it from getting a shell. Upgrade path: a budget token signed with HMAC that `run-job` verifies.
 
 The demo model and dataset are downloaded to the GPU box's cache in advance, so download time is never billed as GPU minutes.
