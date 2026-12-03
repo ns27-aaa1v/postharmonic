@@ -80,6 +80,7 @@ class LedgerRow(Base):
     credits: Mapped[int] = mapped_column(Integer)
     project_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     creem_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    creem_customer: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class WebhookEventRow(Base):

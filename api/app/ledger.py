@@ -26,8 +26,26 @@ def totals(s: Session) -> tuple[int, int, int]:
     return balance, held, balance - held
 
 
-def grant(s: Session, credits: int, key: str, creem_ref: str | None) -> bool:
-    return _add(s, f"grant:{key}", "grant", credits, creem_ref=creem_ref)
+def grant(
+    s: Session, credits: int, key: str, creem_ref: str | None, creem_customer: str | None = None
+) -> bool:
+    if not _add(s, f"grant:{key}", "grant", credits, creem_ref=creem_ref):
+        return False
+    if creem_customer:
+        row = s.scalar(select(LedgerRow).where(LedgerRow.key == f"grant:{key}"))
+        row.creem_customer = creem_customer
+        s.commit()
+    return True
+
+
+def last_customer(s: Session) -> str | None:
+    """The CREEM customer of the latest grant: there is one demo account, so settle debits it."""
+    return s.scalar(
+        select(LedgerRow.creem_customer)
+        .where(LedgerRow.creem_customer.is_not(None))
+        .order_by(LedgerRow.id.desc())
+        .limit(1)
+    )
 
 
 def hold(s: Session, run_id: str, project_id: str, credits: int) -> bool:
