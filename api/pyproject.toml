@@ -32,3 +32,4 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 # Spike scripts are kept as smoke tests, not maintained code.
 "scripts/*" = ["E", "B", "SIM", "UP"]
 "app/fixtures.py" = ["E501"]  # placeholder prose in string literals
+"app/llm.py" = ["E501"]  # prompt text

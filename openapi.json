@@ -903,6 +903,50 @@
     ],
     "title": "LedgerEntry"
    },
+   "Limits": {
+    "properties": {
+     "gpu_budget_seconds": {
+      "type": "integer",
+      "title": "Gpu Budget Seconds"
+     },
+     "cpu_job_seconds": {
+      "type": "integer",
+      "title": "Cpu Job Seconds",
+      "default": 600
+     },
+     "jobs_per_experiment": {
+      "type": "integer",
+      "title": "Jobs Per Experiment",
+      "default": 3
+     },
+     "identical_failures": {
+      "type": "integer",
+      "title": "Identical Failures",
+      "default": 2
+     },
+     "agent_turns": {
+      "type": "integer",
+      "title": "Agent Turns",
+      "default": 60
+     },
+     "wall_clock_seconds": {
+      "type": "integer",
+      "title": "Wall Clock Seconds",
+      "default": 1500
+     },
+     "no_progress_seconds": {
+      "type": "integer",
+      "title": "No Progress Seconds",
+      "default": 480
+     }
+    },
+    "type": "object",
+    "required": [
+     "gpu_budget_seconds"
+    ],
+    "title": "Limits",
+    "description": "contracts.md 5.3: shown with the price, enforced by the harness."
+   },
    "Metric": {
     "properties": {
      "id": {
@@ -994,6 +1038,10 @@
    },
    "Plan": {
     "properties": {
+     "intent": {
+      "type": "string",
+      "title": "Intent"
+     },
      "hypotheses": {
       "items": {
        "$ref": "#/components/schemas/Hypothesis"
@@ -1015,14 +1063,19 @@
      "reserve_credits": {
       "type": "integer",
       "title": "Reserve Credits"
+     },
+     "limits": {
+      "$ref": "#/components/schemas/Limits"
      }
     },
     "type": "object",
     "required": [
+     "intent",
      "hypotheses",
      "experiments",
      "est_credits",
-     "reserve_credits"
+     "reserve_credits",
+     "limits"
     ],
     "title": "Plan"
    },
@@ -1430,6 +1483,66 @@
      "quote": {
       "type": "string",
       "title": "Quote"
+     },
+     "fetched_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fetched Url"
+     },
+     "chars": {
+      "type": "integer",
+      "title": "Chars",
+      "default": 0
+     },
+     "sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sha256"
+     },
+     "sections_found": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Sections Found",
+      "default": []
+     },
+     "read_depth": {
+      "type": "string",
+      "enum": [
+       "full",
+       "abstract"
+      ],
+      "title": "Read Depth",
+      "default": "abstract"
+     },
+     "quote_verified": {
+      "type": "boolean",
+      "title": "Quote Verified",
+      "default": false
+     },
+     "relevance": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Relevance"
      }
     },
     "type": "object",

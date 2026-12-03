@@ -16,6 +16,7 @@ from app.schemas import (
     Job,
     JobFile,
     LedgerEntry,
+    Limits,
     Metric,
     PackOut,
     Plan,
@@ -45,6 +46,15 @@ SOURCES = [
         method=method,
         key_numbers=numbers,
         quote=f"[fixture] {claim}",
+        fetched_url=f"https://arxiv.org/html/2600.{10000 + i}",
+        chars=0 if i == 6 else 41000 + 1000 * i,
+        sha256=f"{i:02d}" + "ab" * 31,
+        sections_found=["Abstract"]
+        if i == 6
+        else ["Abstract", "Introduction", "Method", "Results"],
+        read_depth="abstract" if i == 6 else "full",
+        quote_verified=i != 6,
+        relevance=10 - i,
     )
     for i, (title, claim, method, numbers) in enumerate(
         [
@@ -102,6 +112,11 @@ SOURCES = [
 ]
 
 PLAN = Plan(
+    intent=(
+        "Find whether LoRA rank changes Qwen3-0.6B's topic-classification accuracy; "
+        "answered by exact match on 500 held-out AG News rows for base, r=8 and r=64."
+    ),
+    limits=Limits(gpu_budget_seconds=570),
     hypotheses=[
         Hypothesis(id="H1", text="LoRA SFT beats the base model on exact match [S7]."),
         Hypothesis(id="H2", text="Rank 64 beats rank 8 by more than 2 points [S2] [S4]."),

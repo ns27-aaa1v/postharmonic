@@ -1,0 +1,64 @@
+import pytest
+from pydantic import ValidationError
+
+from app.llm import PlanDraft, check_draft
+from app.workflows import to_plan
+
+DRAFT = {
+    "intent": "Find whether LoRA rank changes accuracy; answered by exact match per rank.",
+    "hypotheses": [{"id": "H1", "text": "LoRA beats base [S2]"}],
+    "experiments": [
+        {
+            "id": "E1",
+            "hypothesis_id": "H1",
+            "title": "r=8",
+            "measures": "exact_match",
+            "est_gpu_minutes": 3,
+        },
+        {
+            "id": "E2",
+            "hypothesis_id": "H1",
+            "title": "r=64",
+            "measures": "exact_match",
+            "est_gpu_minutes": 4,
+        },
+    ],
+}
+
+
+def test_plan_prices_and_limits_from_estimates():
+    plan = to_plan(PlanDraft.model_validate(DRAFT))
+    assert (plan.est_credits, plan.reserve_credits) == (24, 29)
+    assert plan.limits.gpu_budget_seconds == 570
+    assert plan.intent.startswith("Find whether")
+
+
+def test_experiment_must_reference_a_hypothesis():
+    bad = {**DRAFT, "experiments": [{**DRAFT["experiments"][0], "hypothesis_id": "H9"}]}
+    with pytest.raises(ValidationError):
+        PlanDraft.model_validate(bad)
+
+
+def test_gpu_minutes_capped_at_ten():
+    bad = {**DRAFT, "experiments": [{**e, "est_gpu_minutes": 6} for e in DRAFT["experiments"]]}
+    with pytest.raises(ValidationError):
+        PlanDraft.model_validate(bad)
+
+
+def test_draft_may_cite_only_sources_in_the_map():
+    draft = PlanDraft.model_validate(
+        {**DRAFT, "hypotheses": [{"id": "H1", "text": "see [S2] and [S9]"}]}
+    )
+    assert check_draft(draft, {"S1", "S2"}) == ["H1 cites [S9], which is not in the map"]
+    assert check_draft(PlanDraft.model_validate(DRAFT), {"S2"}) == []
+
+
+def test_grouped_citations_are_checked_too():
+    draft = PlanDraft.model_validate({**DRAFT, "hypotheses": [{"id": "H1", "text": "x [S1, S9]"}]})
+    assert check_draft(draft, {"S1"}) == ["H1 cites [S9], which is not in the map"]
+
+
+def test_experiments_measure_only_metrics_the_gpu_box_reports():
+    bad = {**DRAFT, "experiments": [{**DRAFT["experiments"][0], "measures": "effective_rank"}]}
+    with pytest.raises(ValidationError):
+        PlanDraft.model_validate(bad)

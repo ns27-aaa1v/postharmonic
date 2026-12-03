@@ -26,6 +26,15 @@ class Source(BaseModel):
     method: str
     key_numbers: str
     quote: str
+    # What was actually read (contracts.md 5.1): the URL fetched, the text's size and hash,
+    # the section headings found, and whether the quote appears in that text.
+    fetched_url: str | None = None
+    chars: int = 0
+    sha256: str | None = None
+    sections_found: list[str] = []
+    read_depth: Literal["full", "abstract"] = "abstract"
+    quote_verified: bool = False
+    relevance: int | None = None  # 0-10 against the plan's intent
 
 
 class Hypothesis(BaseModel):
@@ -41,11 +50,25 @@ class PlannedExperiment(BaseModel):
     est_gpu_minutes: int = Field(ge=0, le=20)
 
 
+class Limits(BaseModel):
+    """contracts.md 5.3: shown with the price, enforced by the harness."""
+
+    gpu_budget_seconds: int
+    cpu_job_seconds: int = 600
+    jobs_per_experiment: int = 3
+    identical_failures: int = 2
+    agent_turns: int = 60
+    wall_clock_seconds: int = 25 * 60
+    no_progress_seconds: int = 8 * 60
+
+
 class Plan(BaseModel):
+    intent: str
     hypotheses: list[Hypothesis]
     experiments: list[PlannedExperiment]
     est_credits: int
     reserve_credits: int
+    limits: Limits
 
 
 class Metric(BaseModel):

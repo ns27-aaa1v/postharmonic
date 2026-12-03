@@ -1,9 +1,11 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+from dbos import DBOS
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
+from app.config import get_settings
 from app.db import Base, get_engine
 from app.routes import router
 
@@ -12,7 +14,16 @@ from app.routes import router
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     # No migrations today: tables are created on start.
     Base.metadata.create_all(get_engine())
+    st = get_settings()
+    if not st.dbos_enabled:
+        yield
+        return
+    # Its checkpoints live in the `dbos` schema of the same database. On launch DBOS resumes
+    # every pending workflow, which is how a restarted API picks its runs back up.
+    DBOS(config={"name": "postharmonic", "system_database_url": st.database_url.get_secret_value()})
+    DBOS.launch()
     yield
+    DBOS.destroy()
 
 
 def _operation_id(route: APIRoute) -> str:

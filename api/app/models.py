@@ -19,6 +19,7 @@ class ProjectRow(Base):
     parent_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     origin_hit_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     sources: Mapped[list] = mapped_column(JSON, default=list)
+    papers: Mapped[dict] = mapped_column(JSON, default=dict)  # source id -> full text read
     plan: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     findings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     monitor_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -44,6 +45,8 @@ class RunRow(Base):
     credits_reserved: Mapped[int] = mapped_column(Integer)
     credits_charged: Mapped[int | None] = mapped_column(Integer, nullable=True)
     creem_debit_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    experiments: Mapped[list] = mapped_column(JSON, default=list)  # folded from events
+    agent_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

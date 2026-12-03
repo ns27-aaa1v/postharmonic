@@ -39,7 +39,8 @@ class Settings(BaseSettings):
 
     verda_inference_base_url: str = "https://inference.verda.com/v1"
     verda_inference_key: SecretStr = SecretStr("")
-    planner_model: str = "kimi-k3-1-pro"
+    # Flash wrote a valid plan in about 20 s; Kimi took 42 s. Kimi stays selectable by env.
+    planner_model: str = "deepseek-4-1-flash-1017"
     cheap_model: str = "deepseek-4-1-flash-1017"
 
     keenable_api_key: SecretStr = SecretStr("")

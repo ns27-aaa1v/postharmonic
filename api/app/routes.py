@@ -1,14 +1,17 @@
 import json
+from datetime import UTC, datetime
 from uuid import uuid4
 
+from dbos import DBOS, SetWorkflowID
 from fastapi import APIRouter, HTTPException, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import fixtures, ledger
 from app.clients import creem
 from app.config import get_settings
 from app.db import get_engine
-from app.models import WebhookEventRow
+from app.models import ProjectRow, RunRow, WatchHitRow, WebhookEventRow
 from app.schemas import (
     CheckoutOut,
     CheckoutRequest,
@@ -20,8 +23,13 @@ from app.schemas import (
     PackOut,
     Project,
     ProjectSummary,
+    Run,
+    RunExperiment,
     Shortfall,
+    Watch,
+    WatchHit,
 )
+from app.workflows import prepare_project
 
 router = APIRouter(prefix="/api")
 
@@ -40,25 +48,89 @@ def _fixture(project_id: str) -> Project:
     return fixtures.PROJECTS[project_id]
 
 
+def _row(s: Session, project_id: str) -> ProjectRow:
+    row = s.get(ProjectRow, project_id)
+    if row is None:
+        raise HTTPException(404, f"no project {project_id}")
+    return row
+
+
+def _project_out(s: Session, row: ProjectRow) -> Project:
+    st = get_settings()
+    run = s.scalar(select(RunRow).where(RunRow.project_id == row.id))
+    hits = list(s.scalars(select(WatchHitRow).where(WatchHitRow.project_id == row.id)))
+    run_out = None
+    if run is not None:
+        last = run.last_event_at or run.started_at
+        if last.tzinfo is None:  # SQLite drops the zone
+            last = last.replace(tzinfo=UTC)
+        run_out = Run(
+            status=run.status,
+            started_at=run.started_at,
+            ended_at=run.ended_at,
+            last_event_at=run.last_event_at,
+            stalled=run.status == "running"
+            and (datetime.now(UTC) - last).total_seconds() > st.stall_seconds,
+            gpu_seconds=run.gpu_seconds,
+            gpu_budget_seconds=run.gpu_budget_seconds,
+            credits_reserved=run.credits_reserved,
+            credits_charged=run.credits_charged,
+            experiments=[RunExperiment.model_validate(x) for x in (run.experiments or [])],
+        )
+    return Project(
+        id=row.id,
+        question=row.question,
+        status=row.status,
+        created_at=row.created_at,
+        failure=row.failure,
+        parent_id=row.parent_id,
+        origin_hit_id=row.origin_hit_id,
+        sources=row.sources or [],
+        plan=row.plan,
+        run=run_out,
+        findings=row.findings,
+        watch=Watch(
+            status="active" if row.monitor_id else "off",
+            last_checked_at=row.watch_checked_at,
+            hits=[WatchHit.model_validate(h, from_attributes=True) for h in hits],
+        ),
+    )
+
+
+async def start_prepare(project_id: str, question: str) -> None:
+    with SetWorkflowID(f"prepare-{project_id}"):
+        await DBOS.start_workflow_async(prepare_project, project_id, question)
+
+
 @router.post("/projects", status_code=201)
 async def create_project(body: NewProject) -> Project:
     if _fixtures():
         return fixtures.PROJECTS["fx-mapping"].model_copy(update={"question": body.question})
-    raise _not_built()
+    pid = uuid4().hex[:12]
+    with Session(get_engine()) as s:
+        row = ProjectRow(id=pid, question=body.question.strip(), status="mapping", sources=[])
+        s.add(row)
+        s.commit()
+        out = _project_out(s, row)
+    await start_prepare(pid, out.question)
+    return out
 
 
 @router.get("/projects")
 def list_projects() -> list[ProjectSummary]:
     if _fixtures():
         return [ProjectSummary.model_validate(p.model_dump()) for p in fixtures.PROJECTS.values()]
-    raise _not_built()
+    with Session(get_engine()) as s:
+        rows = s.scalars(select(ProjectRow).order_by(ProjectRow.created_at.desc()))
+        return [ProjectSummary.model_validate(r, from_attributes=True) for r in rows]
 
 
 @router.get("/projects/{project_id}")
 def get_project(project_id: str) -> Project:
     if _fixtures():
         return _fixture(project_id)
-    raise _not_built()
+    with Session(get_engine()) as s:
+        return _project_out(s, _row(s, project_id))
 
 
 @router.post(

@@ -203,7 +203,7 @@ In the map stage (API):
 
 - Each search hit is resolved to full text before fetching: `arxiv.org/abs/<id>` and `arxiv.org/pdf/<id>` become `arxiv.org/html/<id>`, falling back to the PDF URL when the HTML version does not exist.
 - The raw text Keenable returns in `content` is stored as the paper, `papers/S3.md`. The extraction in `structured` is kept separately and never replaces it.
-- Each source records `fetched_url`, `chars`, `sha256`, `sections_found` (any of Abstract, Introduction, Method, Results, Limitations, Conclusion found as headings) and `read_depth`: `full` when Method or Results is found and the text exceeds 8,000 characters, otherwise `abstract`.
+- Each source records `fetched_url`, `chars`, `sha256`, `sections_found` (any of Abstract, Introduction, Method, Results, Limitations, Conclusion found as headings) and `read_depth`: `full` when the text exceeds 15,000 characters, or exceeds 8,000 with a Method or Results heading; otherwise `abstract`. arXiv abstract pages measure 1,500 to 3,000 characters.
 - The extracted `quote` must appear in the stored text after whitespace normalisation. If it does not, `quote_verified` is false and the page shows that. An `abstract` source cannot be the only support for a number in a hypothesis.
 
 In the VM, `/work/papers/S#.md` holds each paper's full text, and `ph sources` lists every source with its `read_depth`.
