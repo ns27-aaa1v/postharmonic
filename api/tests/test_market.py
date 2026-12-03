@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app import market
 from app.clients import creem
 from app.config import get_settings
 from app.db import get_engine
@@ -33,6 +34,7 @@ def client(database, tmp_path, monkeypatch):
 
     monkeypatch.setattr(creem, "create_product", create_product)
     monkeypatch.setattr(creem, "create_product_checkout", create_product_checkout)
+    market._checkouts.clear()  # every TestClient request comes from the same client address
     with TestClient(app) as c:
         c.calls = calls
         yield c
@@ -148,6 +150,16 @@ def test_a_license_only_opens_its_own_listing(client, tmp_path):
     token = client.post(f"/api/market/listings/{lid}/checkout").json()["license"]
     assert client.get(f"/api/market/listings/other/download?license={token}").status_code == 403
     assert client.get(f"/api/market/listings/{lid}/download?license=forged").status_code == 403
+
+
+def test_checkout_is_rate_limited_per_client(client, tmp_path):
+    _done_project(tmp_path)
+    lid = client.post(
+        "/api/projects/p1/listings",
+        json={"experiment_id": "E1", "title": "Model", "price_cents": 500},
+    ).json()["id"]
+    codes = [client.post(f"/api/market/listings/{lid}/checkout").status_code for _ in range(6)]
+    assert codes == [200] * market.CHECKOUTS_PER_MINUTE + [429]
 
 
 def test_listing_needs_a_finished_run_with_a_saved_model(client, tmp_path):
