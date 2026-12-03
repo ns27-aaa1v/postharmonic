@@ -1,6 +1,16 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -94,3 +104,17 @@ class WebhookEventRow(Base):
     __tablename__ = "webhook_events"
     id: Mapped[str] = mapped_column(String(128), primary_key=True)  # "<provider>:<event id>"
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class MediaRow(Base):
+    """A video a run rendered, copied off its VM at settle; the VM is deleted afterwards."""
+
+    __tablename__ = "media"
+    id: Mapped[str] = mapped_column(String(300), primary_key=True)  # "<run>/<experiment>/<name>"
+    project_id: Mapped[str] = mapped_column(String(32), index=True)
+    run_id: Mapped[str] = mapped_column(String(32))
+    experiment_id: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(200))
+    sha256: Mapped[str] = mapped_column(String(64))
+    job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    content: Mapped[bytes] = mapped_column(LargeBinary)

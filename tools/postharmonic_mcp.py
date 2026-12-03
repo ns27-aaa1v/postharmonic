@@ -302,6 +302,14 @@ async def findings(project_id: str) -> str:
             f"{m.get('job_id')}: `{j.get('command', '?')[:160]}` exit {j.get('exit_code')}, "
             f"{j.get('gpu_seconds', 0):.0f} GPU-s"
         )
+    if f.get("media"):
+        site = os.environ["POSTHARMONIC_URL"].rstrip("/")
+        out.append("\n## Videos (open in a browser signed in to the site)")
+        out += [
+            f"- {v['experiment_id']} {v['name']}: {site}{v['url']} "
+            f"({v['bytes'] / 1000:.0f} KB, from job {_v(v.get('job_id'))})"
+            for v in f["media"]
+        ]
     out.append("\n## Next directions")
     out += [f"- {d}" for d in f.get("next_directions", [])]
     return "\n".join(out)

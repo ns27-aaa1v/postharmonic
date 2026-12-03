@@ -136,12 +136,24 @@ class Provenance(BaseModel):
     metrics: list[Metric]
 
 
+class Media(BaseModel):
+    """A video an experiment rendered; url is served by the API behind the site's login."""
+
+    experiment_id: str
+    name: str
+    url: str
+    sha256: str
+    bytes: int
+    job_id: str | None  # the job whose outputs list this sha256
+
+
 class Findings(BaseModel):
     hypotheses: list[HypothesisVerdict]
     experiments: list[ExperimentResult]
     report_md: str
     next_directions: list[str]
     provenance: Provenance | None = None
+    media: list[Media] = []
 
 
 class WatchHit(BaseModel):
