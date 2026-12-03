@@ -23,7 +23,16 @@ def parse(lines: list[bytes]) -> list[dict]:
 
 
 def fold(events: list[dict]) -> list[RunExperiment]:
+    """An experiment's GPU time is the sum of its ended jobs plus the running job's share.
+
+    A job-end event carries that job's seconds. ph's heartbeat carries the run's cumulative
+    seconds (ended jobs plus the running one), so the running share is the heartbeat minus
+    every ended job so far.
+    """
     exps: dict[str, RunExperiment] = {}
+    ended: dict[str, float] = {}
+    running: dict[str, float] = {}
+    ended_total = 0.0
     for e in events:
         eid = e.get("experiment_id")
         if not eid:
@@ -31,8 +40,13 @@ def fold(events: list[dict]) -> list[RunExperiment]:
         x = exps.setdefault(eid, RunExperiment(id=eid, status="pending"))
         if e.get("type") == "experiment" and e.get("status") in ("running", "done", "failed"):
             x.status = e["status"]
-        if e.get("type") in ("experiment", "heartbeat") and e.get("gpu_seconds") is not None:
-            x.gpu_seconds = float(e["gpu_seconds"])
+            if e["status"] != "running" and e.get("gpu_seconds") is not None:
+                ended[eid] = ended.get(eid, 0.0) + float(e["gpu_seconds"])
+                ended_total += float(e["gpu_seconds"])
+                running.pop(eid, None)
+        if e.get("type") == "heartbeat" and e.get("gpu_seconds") is not None:
+            running[eid] = max(0.0, float(e["gpu_seconds"]) - ended_total)
+        x.gpu_seconds = round(ended.get(eid, 0.0) + running.get(eid, 0.0), 1)
         if e.get("type") == "metric" and e.get("name") and e.get("value") is not None:
             x.metrics = [m for m in x.metrics if m.name != e["name"]] + [
                 Metric(
