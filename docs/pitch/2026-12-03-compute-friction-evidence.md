@@ -65,3 +65,32 @@ Why it matters for us: the capacity exists and is free or subsidised for our use
 - No Europe-wide survey found that ranks "setting up GPUs" as the top barrier; the strongest direct evidence is Interface's 10-interview Polish study plus the EU's own framing.
 - The Nature compute-gap survey that some articles cite could not be found; don't cite it.
 - Stanford HAI's "1 to 8 GPUs per academic" figure comes from a search snippet; the page didn't load, so it's unverified.
+
+## 7. Second round: bigger surveys and who the users are (added 3 Dec 2026)
+
+### People want compute handed to them, not infrastructure to manage (strong numbers, global, enterprise)
+
+- ClearML with the AI Infrastructure Alliance and FuriosaAI, *The State of AI Infrastructure at Scale 2024* (13 March 2024; sample size not on the summary page, reported elsewhere as about 1,000 companies; regions not broken out, results said to be consistent "across all company sizes and regions"):
+  - "93% of survey respondents believe that their AI team productivity would substantially increase" if compute could be self-served easily by anyone who needed it.
+  - "74% of respondents see value in having compute and scheduling functionality as part of a single, unified AI/ML platform"
+  - "74% of respondents report feeling dissatisfied or only somewhat satisfied with their current scheduling tool."
+  - The ability for practitioners to self-serve compute and manage job scheduling "hovers between 22-27%".
+  - https://clear.ml/blog/the-state-of-ai-infrastructure-at-scale-2024
+  - *Caveat: a vendor survey of companies, not of European researchers. Use it for the "people want a managed, self-serve setup" claim, not for Europe.*
+
+### How many people in Europe do this work (official or named sources)
+
+- **About 325,000 AI professionals in Europe**, the same as the US. Prosus and Dealroom, *State of AI in Europe: The Invisible Giant* (16 March 2026): "Europe has roughly 325,000 AI professionals - the same number as the United States." https://www.prosus.com/news-insights/2026/europe-is-ais-invisible-giant
+- **About 10.45 million ICT specialists employed in the EU** (Eurostat, 2025 update; just over 10 million in 2024; the Digital Decade target is 20 million by 2030). https://ec.europa.eu/eurostat/statistics-explained/index.php?title=ICT_specialists_in_+employment
+- **About 2.15 million researchers (full-time equivalent) in the EU in 2024**, all fields of science (Eurostat). https://ec.europa.eu/eurostat/statistics-explained/SEPDF/cache/1202.pdf
+
+### How to put it on a slide without overclaiming
+
+- Lead with the population, then the behaviour, without multiplying one by the other: *Europe has about 325,000 AI professionals. 93% of AI teams say self-serve compute would substantially raise their productivity. The EU is spending over €10 billion on compute, and the startups looking at it name cost, paperwork and running it as the barriers.*
+- If a number of users is needed, size it bottom-up and say so: *1% of Europe's AI professionals is about 3,250 people*, which is a reachable early market for a research product.
+- Don't apply the "5 out of 10" from Interface's 10 Polish interviews, or the 93% from a company survey, to all 2.15 million EU researchers: different populations, and most researchers don't do ML.
+
+### Not usable (checked and dropped)
+
+- "133,000 frontier AI researchers in Europe" (circulates from the same Dealroom report): the wording in coverage conflicts; the public pages only give the 325,000 figure.
+- "10.9 million EU data professionals in 2025": a Commission projection not found on the current Commission pages.
