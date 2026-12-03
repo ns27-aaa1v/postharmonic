@@ -15,9 +15,12 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 
 # Same Python at the same path as the build stage, so the venv's interpreter links resolve.
 FROM python:3.13-slim-bookworm
+# ssh: collect_step copies model outputs from the GPU box (infra/gpu/collect.py) after each run.
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/api
 COPY --from=build /app/api /app/api
 COPY harness /app/harness
+COPY infra/gpu/collect.py /app/infra/gpu/collect.py
 ENV PATH="/app/api/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 EXPOSE 8000
 # One worker: DBOS recovers pending workflows per process, and two would both resume them.

@@ -7,7 +7,7 @@ The box bills from `up` until `down`: $5.508/h on-demand, $2.754/h spot, which V
 ## Keys
 
 - **Admin key:** your own key. Verda installs it for `root`, and `setup.sh` runs over it.
-- **Job key:** `ssh-keygen -t ed25519 -N "" -f ph_gpu`. Its private half goes to the API as `GPU_SSH_PRIVATE_KEY` (base64). Its public half reaches only `run-job`, as user `ph`.
+- **Job key:** `ssh-keygen -t ed25519 -N "" -f ph_gpu`. Its private half goes to the API as `GPU_SSH_PRIVATE_KEY`: the raw PEM in double quotes, not base64. Its public half reaches only `run-job`, as user `ph`.
 
 ## Bring it up
 

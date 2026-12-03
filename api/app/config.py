@@ -60,6 +60,7 @@ class Settings(BaseSettings):
 
     gpu_host: str = ""
     gpu_ssh_private_key: SecretStr = SecretStr("")
+    artifacts_dir: str = "/srv/artifacts"  # model outputs copied from the GPU box after each run
 
     run_cap_seconds: int = 25 * 60
     stall_seconds: int = 5 * 60

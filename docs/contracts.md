@@ -44,7 +44,8 @@ One `.env` per environment, read by the API. Infra owns the values; nobody commi
 | `PRICING__PACKS` | API | JSON list with each pack's `creem_product_id` |
 | `BOAT_API_KEY`, `BOAT_BASE_SNAPSHOT` | API | Empty snapshot means `bootstrap.sh` runs at launch |
 | `ANTHROPIC_API_KEY`, `AGENT_MODEL` | API → VM | An event key with a spend limit. The kit's `.env` calls it `ANTHROPIC_KEY`; rename it |
-| `GPU_HOST`, `GPU_SSH_PRIVATE_KEY` | API → VM | `ph@<ip>`; the key base64-encoded, reaching only the forced command |
+| `GPU_HOST`, `GPU_SSH_PRIVATE_KEY` | API → VM | `ph@<ip>`; the key as raw OpenSSH PEM in double quotes (the API base64-encodes it for the VM itself; a base64 value would be encoded twice and ssh refuses it), reaching only the forced command |
+| `ARTIFACTS_DIR` | API | Default `/srv/artifacts`, mounted from the host: after each run `collect_step` copies every finished experiment's `out/` there as `<run_id>/<exp_id>/artifact.tar` + `artifact.json` |
 | `SERVE_FIXTURES`, `DBOS_ENABLED` | API | Development switches |
 
 `VERDA_CLIENT_ID` and `VERDA_CLIENT_SECRET` are used only by infra's setup scripts, never by the API.

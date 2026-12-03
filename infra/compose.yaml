@@ -30,6 +30,8 @@ services:
       DATABASE_URL: postgresql+psycopg://postharmonic:postharmonic@db:5432/postharmonic
       PUBLIC_BASE_URL: https://${SITE_ADDRESS:?set SITE_ADDRESS in infra/.env}
       SERVE_FIXTURES: "false"
+    volumes:
+      - /srv/artifacts:/srv/artifacts  # model outputs copied from the GPU box (api/app/artifacts.py)
     depends_on:
       db:
         condition: service_healthy

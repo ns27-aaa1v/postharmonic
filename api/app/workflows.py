@@ -16,7 +16,7 @@ from dbos import DBOS
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import ledger, pricing, runlog
+from app import artifacts, ledger, pricing, runlog
 from app.clients import boat, creem, keenable
 from app.config import get_settings
 from app.db import get_engine
@@ -203,6 +203,12 @@ def _bundle(project: ProjectRow, gpu_key: str) -> bytes:
     return buf.getvalue()
 
 
+def gpu_key_file(key: str) -> str:
+    """The key as OpenSSH reads it. .env loaders strip the final newline, and without it ssh
+    fails with 'Load key ...: error in libcrypto' (found by the end-to-end check on 3 Dec)."""
+    return key.strip() + "\n"
+
+
 @DBOS.step()
 async def launch_step(run_id: str) -> str:
     st = get_settings()
@@ -222,7 +228,9 @@ async def launch_step(run_id: str) -> str:
     if code == 0:
         return sid  # already started by an earlier attempt
     await boat.upload(sid, "/tmp/ph.tgz", bundle)
-    key_b64 = base64.b64encode(st.gpu_ssh_private_key.get_secret_value().encode()).decode()
+    key_b64 = base64.b64encode(
+        gpu_key_file(st.gpu_ssh_private_key.get_secret_value()).encode()
+    ).decode()
     code, out = await boat.exec(
         sid,
         "set -e; rm -rf /tmp/ph && mkdir -p /tmp/ph && tar -xzf /tmp/ph.tgz -C /tmp/ph"
@@ -387,6 +395,24 @@ async def finish_step(run_id: str, stop_reason: str | None) -> None:
 
 
 @DBOS.step()
+async def collect_step(run_id: str) -> list[dict]:
+    """Copies the run's finished experiments' out/ (weights, metrics) from the GPU box to
+    ARTIFACTS_DIR. Reads jobs.jsonl from the VM, so it runs before stop_step."""
+    st = get_settings()
+    with Session(get_engine()) as s:
+        sid = _run(s, run_id).sandbox_id
+    jobs = runlog.parse(runlog.split_complete_lines(await _read_all(sid, "/work/jobs.jsonl"))[0])
+    return await asyncio.to_thread(
+        artifacts.collect_run,
+        st.gpu_host,
+        st.gpu_ssh_private_key.get_secret_value(),
+        run_id,
+        jobs,
+        st.artifacts_dir,
+    )
+
+
+@DBOS.step()
 async def stop_step(run_id: str) -> None:
     with Session(get_engine()) as s:
         sid = _run(s, run_id).sandbox_id
@@ -443,6 +469,11 @@ async def run_project(run_id: str) -> None:
     except Exception as e:  # noqa: BLE001 - the run still settles and the VM still stops
         stop_reason = f"run failed: {type(e).__name__}: {str(e)[:200]}"
     await finish_step(run_id, stop_reason)
+    try:
+        collected = await collect_step(run_id)
+        DBOS.logger.info(f"collected {len(collected)} artifacts for {run_id}")
+    except Exception:  # noqa: BLE001 - a failed copy must not fail a finished run or keep the VM up
+        DBOS.logger.exception("collecting artifacts failed")
     await stop_step(run_id)
     try:
         await create_monitor_step(run_id)
