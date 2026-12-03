@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import pathlib
@@ -169,6 +170,8 @@ def _admit(exp_id: str, command: str, inputs: list[dict]) -> str | None:
 def _exp_dir(exp_id: str) -> pathlib.Path:
     if not SAFE_ID.match(exp_id):
         raise ValueError(f"experiment id {exp_id!r} must match {SAFE_ID.pattern}")
+    if exp_id == "web":  # ph web's jobs carry this id; as an experiment its files would count as metrics
+        raise ValueError("'web' is reserved for ph web's jobs; name the experiment E<n>")
     return _work() / "exp" / exp_id
 
 
@@ -318,20 +321,22 @@ def _as_of(value: str | None) -> str | None:
     raise ValueError(f"--as-of {value!r} must be YYYY-MM-DD or an RFC 3339 time with a timezone")
 
 
-def _post_web(kind: str, body: dict) -> tuple[int, dict]:
-    url = f"{os.environ['PH_API_URL'].rstrip('/')}/api/runs/{os.environ['PH_RUN_ID']}/web/{kind}"
+def _post_web(url: str, token: str, body: dict) -> tuple[int, dict]:
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
-        "Authorization": f"Bearer {os.environ['PH_RUN_TOKEN']}", "Content-Type": "application/json"})
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=WEB_TIMEOUT_S) as resp:
-            return resp.status, json.loads(resp.read())
-    except urllib.error.HTTPError as e:
         try:
-            return e.code, json.loads(e.read())
-        except ValueError:
-            return e.code, {}
-    except (OSError, ValueError) as e:  # URLError is an OSError; ValueError is a body that is not JSON
-        return 0, {"detail": f"could not reach the API: {e}"}
+            with urllib.request.urlopen(req, timeout=WEB_TIMEOUT_S) as resp:
+                status, payload = resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            status, payload = e.code, json.loads(e.read() or b"{}")
+    # URLError is an OSError, a body cut off mid-way an HTTPException, a body that is not JSON a
+    # ValueError. Every one must still end as a job record, never a traceback.
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        return 0, {"detail": f"no usable answer from the API: {e!r}"}
+    if not isinstance(payload, dict):
+        return 0, {"detail": f"the API answered HTTP {status} with a body that is not a JSON object"}
+    return status, payload
 
 
 def web(kind: str, args: list[str]) -> int:
@@ -356,10 +361,12 @@ def web(kind: str, args: list[str]) -> int:
     else:
         raise ValueError(f"unknown command ph web {kind}")
 
+    url = f"{os.environ['PH_API_URL'].rstrip('/')}/api/runs/{os.environ['PH_RUN_ID']}/web/{kind}"
+    token = os.environ["PH_RUN_TOKEN"]
     job_id, web_id = _next_id(".job_seq", "J"), _next_id(".web_seq", "W")
     (_work() / "web").mkdir(exist_ok=True)
     started = _now()
-    status, payload = _post_web(kind, body)
+    status, payload = _post_web(url, token, body)
     if status == 200:
         rel = f"web/{web_id}.json" if kind == "search" else f"web/{web_id}.md"
         path = _work() / rel
