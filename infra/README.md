@@ -22,7 +22,13 @@ The sslip.io name resolves to the IP inside it, so no DNS change is needed. Port
 DOCKER_HOST=ssh://root@<ip> docker compose -f infra/compose.yaml --profile deploy up -d --build
 ```
 
-This builds the API image on the host and restarts only what changed. The web build goes to `/srv/web` on the host:
+This builds the API image on the host and restarts only what changed. Caddy is the exception: its Caddyfile is a single-file bind mount, so a copied-over Caddyfile leaves the running container on the old file, and compose does not count it as a change. After changing the Caddyfile, run:
+
+```sh
+DOCKER_HOST=ssh://root@<ip> docker compose -f infra/compose.yaml --profile deploy restart caddy
+```
+
+The web build goes to `/srv/web` on the host:
 
 ```sh
 pnpm build && rsync -a --delete dist/ root@<ip>:/srv/web/
