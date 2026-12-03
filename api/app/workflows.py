@@ -338,6 +338,13 @@ async def finish_step(run_id: str, stop_reason: str | None) -> None:
     with Session(get_engine()) as s:
         run = _run(s, run_id)
         sid, project_id = run.sandbox_id, run.project_id
+        recorded = list(
+            s.scalars(
+                select(EventRow.payload)
+                .where(EventRow.run_id == run_id, EventRow.source == "run")
+                .order_by(EventRow.id)
+            )
+        )
     findings, failure = None, None
     try:
         raw_results = await _read_all(sid, "/work/results.json")
@@ -345,7 +352,7 @@ async def finish_step(run_id: str, stop_reason: str | None) -> None:
         jobs = runlog.parse(
             runlog.split_complete_lines(await _read_all(sid, "/work/jobs.jsonl"))[0]
         )
-        findings = runlog.findings_from(json.loads(raw_results), report, jobs)
+        findings = runlog.findings_from(json.loads(raw_results), report, jobs, recorded)
     except (ValueError, KeyError) as e:
         failure = {
             "stage": "run",

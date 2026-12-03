@@ -60,8 +60,14 @@ def fold(events: list[dict]) -> list[RunExperiment]:
     return list(exps.values())
 
 
-def findings_from(results: dict, report_md: str, jobs: list[dict]) -> Findings:
-    """Raises ValueError (pydantic's ValidationError is one) when results.json is malformed."""
+def findings_from(
+    results: dict, report_md: str, jobs: list[dict], recorded: list[dict] | None = None
+) -> Findings:
+    """Raises ValueError (pydantic's ValidationError is one) when results.json is malformed.
+
+    `recorded` are the run's metric events. ph metric wrote them with the producing job, so
+    provenance comes from them; the agent's results.json is the claim, not the record.
+    """
     experiments = [ExperimentResult.model_validate(x) for x in results.get("experiments", [])]
     valid_jobs = []
     for j in jobs:
@@ -69,10 +75,25 @@ def findings_from(results: dict, report_md: str, jobs: list[dict]) -> Findings:
             valid_jobs.append(Job.model_validate(j))
         except ValueError:
             continue  # ph writes jobs.jsonl; a torn last line is not worth failing the run over
+    by_id: dict[str, Metric] = {}
+    for e in recorded or []:
+        if e.get("type") == "metric" and e.get("id") and e.get("value") is not None:
+            by_id[e["id"]] = Metric(
+                id=e["id"],
+                name=e.get("name", ""),
+                value=float(e["value"]),
+                baseline=e.get("baseline"),
+                job_id=e.get("job_id"),
+            )
+    for x in experiments:
+        for m in x.metrics:
+            if m.id in by_id and m.job_id is None:
+                m.job_id = by_id[m.id].job_id
+    metrics = list(by_id.values()) or [m for x in experiments for m in x.metrics]
     return Findings(
         hypotheses=results.get("hypotheses", []),
         experiments=experiments,
         report_md=report_md,
         next_directions=results.get("next_directions", []),
-        provenance=Provenance(jobs=valid_jobs, metrics=[m for x in experiments for m in x.metrics]),
+        provenance=Provenance(jobs=valid_jobs, metrics=metrics),
     )

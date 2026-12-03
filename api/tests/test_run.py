@@ -141,3 +141,36 @@ def test_events_after_a_seq_in_order(client):
     events = client.get(f"/api/projects/{pid}/events", params={"after": 2}).json()
     assert [(e["seq"], e["source"], e["message"]) for e in events] == [(3, "run", "run2")]
     assert len(client.get(f"/api/projects/{pid}/events").json()) == 3
+
+
+def test_provenance_metrics_come_from_recorded_events_not_the_agents_file():
+    results = {
+        **RESULTS,
+        "experiments": [
+            {
+                **RESULTS["experiments"][0],
+                "metrics": [
+                    {
+                        "id": "E1:exact_match",
+                        "name": "exact_match",
+                        "value": 0.862,
+                        "baseline": 0.412,
+                    }
+                ],
+            }
+        ],
+    }
+    recorded = [
+        {
+            "type": "metric",
+            "id": "E1:exact_match",
+            "experiment_id": "E1",
+            "name": "exact_match",
+            "value": 0.862,
+            "baseline": 0.412,
+            "job_id": "J2",
+        },
+    ]
+    f = findings_from(results, "", [JOB], recorded)
+    assert [(m.id, m.job_id) for m in f.provenance.metrics] == [("E1:exact_match", "J2")]
+    assert f.experiments[0].metrics[0].job_id == "J2"
