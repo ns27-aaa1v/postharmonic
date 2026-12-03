@@ -59,4 +59,4 @@ You run the approved plan in `/work/plan.json`. The run is complete only when `p
 6. Every paragraph of `report.md` with a decimal number or a percentage has a citation.
 7. Every `[S#]` in `report.md` is a paper you opened: you read `/work/papers/S#.md` or ran `ph sources S#`.
 8. Every quoted passage followed by `[S#]` appears word for word in that paper.
-9. Each verdict cites a metric from an experiment the plan assigns to that hypothesis.
+9. Each verdict that is not `inconclusive` cites `[E#:<measures>]`: the metric the plan names, for an experiment the plan assigns to that hypothesis.
