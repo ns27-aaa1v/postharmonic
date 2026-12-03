@@ -433,3 +433,15 @@ class Compute(BaseModel):
     sandboxes_live: int
     max_tracks: int
     pool: GpuPool
+
+
+class JobLog(BaseModel):
+    """GET /api/projects/{id}/jobs/{job_id}/log: a job's terminal for the graph view."""
+
+    job_id: str
+    experiment_id: str
+    track: str | None = None
+    command: str | None = None  # as the agent ran it, from the job's start event
+    status: str  # running | done | failed
+    text: str  # the last 64 KB of its output
+    live: bool  # read from the VM just now; false: the copy kept when the run ended
