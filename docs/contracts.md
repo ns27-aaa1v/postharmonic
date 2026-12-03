@@ -192,3 +192,49 @@ Two citation forms, in `report.md` and in `results.json` evidence:
                  "evidence": "Exact match rose from 0.412 to 0.862 [E1:exact_match], in line with [S2]."}],
  "next_directions": ["Test r=16 against r=64 with three seeds each."]}
 ```
+
+## 5. Agent behaviour and limits
+
+The direction below was agreed on 3 December. Details are settled in a later brainstorm, and this section changes then. The rule behind all of it: the model saying it is done never ends a run. A check written in code does.
+
+### 5.1 Reading the paper, not the abstract
+
+In the map stage (API):
+
+- Each search hit is resolved to full text before fetching: `arxiv.org/abs/<id>` and `arxiv.org/pdf/<id>` become `arxiv.org/html/<id>`, falling back to the PDF URL when the HTML version does not exist.
+- The raw text Keenable returns in `content` is stored as the paper, `papers/S3.md`. The extraction in `structured` is kept separately and never replaces it.
+- Each source records `fetched_url`, `chars`, `sha256`, `sections_found` (any of Abstract, Introduction, Method, Results, Limitations, Conclusion found as headings) and `read_depth`: `full` when Method or Results is found and the text exceeds 8,000 characters, otherwise `abstract`.
+- The extracted `quote` must appear in the stored text after whitespace normalisation. If it does not, `quote_verified` is false and the page shows that. An `abstract` source cannot be the only support for a number in a hypothesis.
+
+In the VM, `/work/papers/S#.md` holds each paper's full text, and `ph sources` lists every source with its `read_depth`.
+
+### 5.2 Staying on the intent
+
+- The plan carries `intent`: the question restated in one sentence, plus what result would answer it. The user approves it with the plan.
+- Each map source gets a relevance score from the cheap model against the intent. Sources below the threshold are dropped, and the drop is logged with its reason.
+- The agent pursues only the planned hypotheses, with the metric and threshold fixed in the plan. `ph propose <exp> "<why>"` allows at most one unplanned experiment, inside the budget; it is recorded as a `deviation` event and labelled "unplanned" in the UI.
+
+### 5.3 Limits, enforced by the harness
+
+| Limit | Value | Enforced by |
+|---|---|---|
+| GPU time | `gpu_budget_seconds` from the approved credits | `ph gpu`: the remaining budget is the remote `timeout` |
+| GPU jobs at once | 1 | `run-job` lock |
+| CPU job time | 10 minutes | `ph run` |
+| Jobs per experiment | 3 | `ph run`, `ph gpu` |
+| Identical failing command | refused after 2 identical failures | `ph run`, `ph gpu` |
+| Agent turns | 60 | `claude --max-turns` |
+| Wall clock | 25 minutes | API stops the VM and settles |
+| No progress (no new job or metric) | 8 minutes | API stops the VM and settles |
+| Concurrent runs | 2 | approve returns 409 |
+| Keenable / Verda request rate | 4 in flight / 60 a minute | API semaphores |
+
+`plan.json` carries these as a `limits` object, and the plan screen shows them next to the price. The run screen shows usage against each limit. The agent's dollar cost from Claude Code's `result` line is stored with the run.
+
+### 5.4 More checks in `ph finish`
+
+These join the six in 4.4:
+
+7. Every `[S#]` cited in `report.md` is a paper the agent opened: `agent.jsonl` holds a Read tool call on `/work/papers/S#.md`, or a `ph sources S#` command.
+8. Every passage in quotation marks followed by a citation `[S#]` appears in that paper's stored text after whitespace normalisation.
+9. Each verdict's evidence cites the metric named in the plan for that hypothesis.
