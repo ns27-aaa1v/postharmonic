@@ -7,10 +7,14 @@ infra/gpu/collect.py to `<ARTIFACTS_DIR>/<run_id>/<exp_id>/artifact.tar` plus `a
 
 import importlib.util
 import os
+import re
 import tempfile
 from pathlib import Path
 
 COLLECT = Path(__file__).resolve().parents[2] / "infra" / "gpu" / "collect.py"
+# harness/ph's SAFE_ID. The id comes from the VM's jobs.jsonl and becomes a directory under
+# ARTIFACTS_DIR, so anything else (`../../x`) could create directories outside it.
+SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def _collect_module():
@@ -24,7 +28,7 @@ def finished_experiments(jobs: list[dict]) -> list[str]:
     """Experiments whose latest GPU job exited 0, in first-seen order."""
     last: dict[str, dict] = {}
     for job in jobs:
-        if job.get("kind") == "gpu":
+        if job.get("kind") == "gpu" and SAFE_ID.fullmatch(str(job.get("experiment_id", ""))):
             last[job["experiment_id"]] = job
     return [exp for exp, job in last.items() if job.get("exit_code") == 0]
 

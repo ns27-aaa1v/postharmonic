@@ -45,6 +45,8 @@ def test_refuses_missing_oversize_and_bad_kind(box, tmp_path):
     dest = tmp_path / "store" / "x"
     with pytest.raises(collect_mod.CollectError, match="exited 5"):
         collect_mod.collect("gpu", "key", "dataset", "run-1", "nope", dest)
+    with pytest.raises(collect_mod.CollectError, match="empty artifact"):
+        collect_mod.collect("gpu", "key", "model", "run-1", "E2", dest)  # fetch tars an empty out/
     out = box / "exp" / "run-1" / "E1" / "out"
     out.mkdir(parents=True)
     (out / "big.bin").write_bytes(b"x" * 50_000)
