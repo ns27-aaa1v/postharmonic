@@ -26,6 +26,19 @@ Citations in `report_md`, in `HypothesisVerdict.evidence` and in hypothesis text
 
 `report_md` is rendered as Markdown with raw HTML disabled.
 
+### Marketplace: models sold through CREEM (`api/app/market.py`)
+
+| Who | Endpoint | Result |
+|---|---|---|
+| Owner (basic auth) | `POST /api/projects/{id}/listings {experiment_id, title, summary, price_cents ≥ 100}` | 201 `Listing`. Needs a finished run and its saved model (`ARTIFACTS_DIR/<run>/<exp>/artifact.json`, written by `collect_step`); creates one one-time CREEM product. 409 before the run is done, 404 without a saved model |
+| Owner | `GET /api/projects/{id}/listings` | `Listing[]` |
+| Buyer (public) | `GET /api/market/listings`, `GET /api/market/listings/{id}` | `Listing`: title, summary, price, size, sha256, the experiment's measured metrics, the question it came from |
+| Buyer | `POST /api/market/listings/{id}/checkout` | `{checkout_url, license}`. The license token is `pending`; CREEM returns the buyer to `/market/{id}?license=<token>` |
+| Buyer | `GET /api/market/licenses/{token}` | `{license, listing_id, status: pending \| paid, download_url}`; poll it on the return page until the webhook lands |
+| Buyer | `GET /api/market/listings/{id}/download?license=<token>` | the model's `artifact.tar`; 403 unless that license is paid and for that listing |
+
+CREEM's `checkout.completed` webhook (`/api/webhooks/creem`, signature checked) marks the license paid when the product is a listing's, keyed on the checkout id so a resend changes nothing; any other product is a credit pack, as before. Test mode by default (`CREEM_API_BASE=https://test-api.creem.io/v1`, key `creem_test_…`); `infra/creem_products.py` creates the two credit-pack products once and prints `PRICING__PACKS`.
+
 ### Graph view: `GET /api/projects/{id}/graph`
 
 Returns `Graph` (`api/app/graph.py`). Poll it like the project while the run is live; it is built from recorded data only (plan, run events, `jobs.jsonl` provenance, saved artifacts), never from an LLM, so every number in a summary was measured.

@@ -118,3 +118,36 @@ class MediaRow(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     content: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class ListingRow(Base):
+    """A model a run trained, for sale through CREEM: one CREEM product per listing."""
+
+    __tablename__ = "listings"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(32), index=True)
+    run_id: Mapped[str] = mapped_column(String(32))
+    experiment_id: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(200))
+    summary: Mapped[str] = mapped_column(Text, default="")
+    price_cents: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3), default="EUR")
+    creem_product_id: Mapped[str] = mapped_column(String(64), unique=True)
+    artifact_path: Mapped[str] = mapped_column(Text)  # artifact.tar under ARTIFACTS_DIR
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    metrics: Mapped[list] = mapped_column(JSON, default=list)  # the experiment's measured metrics
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class LicenseRow(Base):
+    """One purchase of a listing. The token is the buyer's download credential."""
+
+    __tablename__ = "licenses"
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listings.id"), index=True)
+    status: Mapped[str] = mapped_column(String(8), default="pending")  # pending | paid
+    creem_checkout_id: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    creem_customer: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

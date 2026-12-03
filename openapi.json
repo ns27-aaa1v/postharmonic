@@ -493,6 +493,281 @@
     }
    }
   },
+  "/api/projects/{project_id}/listings": {
+   "post": {
+    "summary": "Create Listing",
+    "operationId": "create_listing",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ListingCreate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Listing"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "summary": "Project Listings",
+    "operationId": "project_listings",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/Listing"
+         },
+         "title": "Response Project Listings"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/market/listings": {
+   "get": {
+    "summary": "Market Listings",
+    "operationId": "market_listings",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/Listing"
+         },
+         "type": "array",
+         "title": "Response Market Listings"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/market/listings/{listing_id}": {
+   "get": {
+    "summary": "Market Listing",
+    "operationId": "market_listing",
+    "parameters": [
+     {
+      "name": "listing_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Listing Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Listing"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/market/listings/{listing_id}/checkout": {
+   "post": {
+    "summary": "Market Checkout",
+    "operationId": "market_checkout",
+    "parameters": [
+     {
+      "name": "listing_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Listing Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MarketCheckoutOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/market/licenses/{token}": {
+   "get": {
+    "summary": "Market License",
+    "operationId": "market_license",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LicenseOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/market/listings/{listing_id}/download": {
+   "get": {
+    "summary": "Market Download",
+    "operationId": "market_download",
+    "parameters": [
+     {
+      "name": "listing_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Listing Id"
+      }
+     },
+     {
+      "name": "license",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "License"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/health": {
    "get": {
     "summary": "Health",
@@ -1198,6 +1473,44 @@
     ],
     "title": "LedgerEntry"
    },
+   "LicenseOut": {
+    "properties": {
+     "license": {
+      "type": "string",
+      "title": "License"
+     },
+     "listing_id": {
+      "type": "string",
+      "title": "Listing Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "paid"
+      ],
+      "title": "Status"
+     },
+     "download_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Download Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "license",
+     "listing_id",
+     "status"
+    ],
+    "title": "LicenseOut"
+   },
    "Limits": {
     "properties": {
      "gpu_budget_seconds": {
@@ -1241,6 +1554,129 @@
     ],
     "title": "Limits",
     "description": "contracts.md 5.3: shown with the price, enforced by the harness."
+   },
+   "Listing": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "question": {
+      "type": "string",
+      "title": "Question"
+     },
+     "experiment_id": {
+      "type": "string",
+      "title": "Experiment Id"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "summary": {
+      "type": "string",
+      "title": "Summary"
+     },
+     "price_cents": {
+      "type": "integer",
+      "title": "Price Cents"
+     },
+     "currency": {
+      "type": "string",
+      "title": "Currency"
+     },
+     "size": {
+      "type": "integer",
+      "title": "Size"
+     },
+     "sha256": {
+      "type": "string",
+      "title": "Sha256"
+     },
+     "metrics": {
+      "items": {
+       "$ref": "#/components/schemas/Metric"
+      },
+      "type": "array",
+      "title": "Metrics",
+      "default": []
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "project_id",
+     "question",
+     "experiment_id",
+     "title",
+     "summary",
+     "price_cents",
+     "currency",
+     "size",
+     "sha256",
+     "created_at"
+    ],
+    "title": "Listing"
+   },
+   "ListingCreate": {
+    "properties": {
+     "experiment_id": {
+      "type": "string",
+      "title": "Experiment Id"
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 3,
+      "title": "Title"
+     },
+     "summary": {
+      "type": "string",
+      "maxLength": 2000,
+      "title": "Summary",
+      "default": ""
+     },
+     "price_cents": {
+      "type": "integer",
+      "maximum": 100000.0,
+      "minimum": 100.0,
+      "title": "Price Cents"
+     }
+    },
+    "type": "object",
+    "required": [
+     "experiment_id",
+     "title",
+     "price_cents"
+    ],
+    "title": "ListingCreate"
+   },
+   "MarketCheckoutOut": {
+    "properties": {
+     "checkout_url": {
+      "type": "string",
+      "title": "Checkout Url"
+     },
+     "license": {
+      "type": "string",
+      "title": "License"
+     }
+    },
+    "type": "object",
+    "required": [
+     "checkout_url",
+     "license"
+    ],
+    "title": "MarketCheckoutOut"
    },
    "Media": {
     "properties": {

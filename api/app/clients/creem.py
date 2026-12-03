@@ -25,6 +25,35 @@ def _client() -> httpx.AsyncClient:
     )
 
 
+async def create_product(name: str, description: str, price_cents: int, currency: str) -> str:
+    """A one-time-payment product, one per marketplace listing. Returns its CREEM id."""
+    body = {
+        "name": name,
+        "description": description or name,
+        "price": price_cents,
+        "currency": currency,
+        "billing_type": "onetime",
+        "tax_mode": "exclusive",
+        "tax_category": "saas",
+    }
+    async with _client() as c:
+        r = await c.post("/products", json=body)
+        r.raise_for_status()
+        return r.json()["id"]
+
+
+async def create_product_checkout(
+    product_id: str, success_url: str, request_id: str, metadata: dict | None = None
+) -> str:
+    body = {"product_id": product_id, "success_url": success_url, "request_id": request_id}
+    if metadata:
+        body["metadata"] = metadata
+    async with _client() as c:
+        r = await c.post("/checkouts", json=body)
+        r.raise_for_status()
+        return r.json()["checkout_url"]
+
+
 async def create_checkout(pack: Pack, success_url: str, request_id: str) -> str:
     body = {
         "product_id": pack.creem_product_id,

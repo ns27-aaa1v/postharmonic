@@ -14,7 +14,7 @@ from keenable.webhooks import WebhookVerificationError, verify_webhook
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import fixtures, graph, ledger, llm
+from app import fixtures, graph, ledger, llm, market
 from app.clients import boat, creem, keenable
 from app.config import get_settings
 from app.db import get_engine
@@ -471,6 +471,9 @@ async def creem_webhook(request: Request) -> dict[str, str]:
         if event.get("eventType") != "checkout.completed":
             return {"status": "ignored"}
         obj = event["object"]
+        sold = market.mark_paid(s, obj)  # a marketplace listing, not a credit pack
+        if sold is not None:
+            return {"status": sold}
         product_id = (obj.get("product") or {}).get("id")
         pack = next(
             (p for p in get_settings().pricing.packs if p.creem_product_id == product_id), None

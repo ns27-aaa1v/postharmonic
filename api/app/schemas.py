@@ -341,3 +341,40 @@ class Graph(BaseModel):
     edges: list[GraphEdge]
     sandboxes: list[SandboxSummary]
     trainings: list[TrainingSummary]
+
+
+# --- Marketplace: models trained by runs, sold through CREEM ---------------------------------
+
+
+class ListingCreate(BaseModel):
+    experiment_id: str
+    title: str = Field(min_length=3, max_length=200)
+    summary: str = Field(default="", max_length=2000)
+    price_cents: int = Field(ge=100, le=100_000)  # CREEM's minimum price is 1.00
+
+
+class Listing(BaseModel):
+    id: str
+    project_id: str
+    question: str
+    experiment_id: str
+    title: str
+    summary: str
+    price_cents: int
+    currency: str
+    size: int
+    sha256: str
+    metrics: list[Metric] = []
+    created_at: datetime
+
+
+class MarketCheckoutOut(BaseModel):
+    checkout_url: str
+    license: str  # keep it: with a paid status it is the download credential
+
+
+class LicenseOut(BaseModel):
+    license: str
+    listing_id: str
+    status: Literal["pending", "paid"]
+    download_url: str | None = None  # set once CREEM's webhook confirms the payment
