@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from sqlalchemy import text
 
+from app.compute import router as compute_router
 from app.config import get_settings
 from app.db import Base, get_engine
 from app.market import router as market_router
@@ -22,6 +23,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     if engine.dialect.name == "postgresql":
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE projects ALTER COLUMN origin_hit_id TYPE varchar(64)"))
+            # Parallel tracks: a project has one run per track under its main run.
+            for stmt in (
+                "ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_project_id_key",
+                "ALTER TABLE runs ADD COLUMN IF NOT EXISTS parent_id varchar(32)",
+                "ALTER TABLE runs ADD COLUMN IF NOT EXISTS track varchar(8)",
+                "ALTER TABLE runs ADD COLUMN IF NOT EXISTS hypothesis_ids json",
+                "ALTER TABLE runs ADD COLUMN IF NOT EXISTS findings json",
+                "ALTER TABLE runs ADD COLUMN IF NOT EXISTS failure varchar(300)",
+                "CREATE INDEX IF NOT EXISTS ix_runs_parent_id ON runs (parent_id)",
+                "CREATE INDEX IF NOT EXISTS ix_runs_project_id ON runs (project_id)",
+            ):
+                conn.execute(text(stmt))
     st = get_settings()
     if not st.dbos_enabled:
         yield
@@ -51,6 +64,7 @@ app = FastAPI(title="postharmonic", lifespan=lifespan, generate_unique_id_functi
 app.include_router(router)
 app.include_router(web_router)
 app.include_router(market_router)
+app.include_router(compute_router)
 
 
 @app.get("/api/health")

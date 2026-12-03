@@ -1,0 +1,10 @@
+{
+ "title": "AI coding assistants: enterprise adoption over time",
+ "hypothesis": "Coverage of AI coding assistants in companies turned more positive from 2024 to 2025.",
+ "query": "AI coding assistant enterprise adoption",
+ "as_of": ["2024-01-01", "2024-04-01", "2024-07-01", "2024-10-01", "2025-01-01", "2025-04-01", "2025-07-01", "2025-10-01"],
+ "n": 10,
+ "raw_dir": "raw",
+ "support_terms": ["adopt*", "rollout", "rolls out", "productiv*", "grow*", "surge*", "mainstream", "widespread", "boost*", "faster"],
+ "oppose_terms": ["hype", "declin*", "ban", "bans", "banned", "risk*", "skeptic*", "slow*", "insecure", "vulnerab*", "backlash", "disappoint*", "fail*"]
+}

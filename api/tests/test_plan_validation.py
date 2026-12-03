@@ -78,3 +78,22 @@ def test_experiments_measure_only_metrics_the_gpu_box_reports():
     bad = {**DRAFT, "experiments": [{**DRAFT["experiments"][0], "measures": "effective_rank"}]}
     with pytest.raises(ValidationError):
         PlanDraft.model_validate(bad)
+
+
+def test_a_hopper_measure_passes():
+    for measure in ("pred_mse_unseen", "pred_mse_seen"):
+        experiments = [{**e, "measures": measure} for e in DRAFT["experiments"]]
+        hopper = {**DRAFT, "experiments": experiments}
+        assert {e.measures for e in PlanDraft.model_validate(hopper).experiments} == {measure}
+
+
+def test_a_time_machine_measure_passes_at_one_gpu_minute():
+    from app.llm import PLANNER_RULES
+
+    for measure in ("support_share_trend", "support_share_change", "support_share_latest"):
+        experiments = [
+            {**e, "measures": measure, "est_gpu_minutes": 1} for e in DRAFT["experiments"]
+        ]
+        study = {**DRAFT, "experiments": experiments}
+        assert {e.measures for e in PlanDraft.model_validate(study).experiments} == {measure}
+        assert measure in PLANNER_RULES

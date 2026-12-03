@@ -11,7 +11,8 @@ from app.config import get_settings
 from app.schemas import Hypothesis, PlannedExperiment, Source
 
 MAX_PLAN_GPU_MINUTES = 10
-# What score.py on the GPU box and the cart-pole template (harness/templates/sim.gd) report; a
+# What score.py on the GPU box, the cart-pole template (harness/templates/sim.gd) and the MuJoCo
+# Hopper template (harness/templates/mj.py) report; a
 # plan measuring anything else cannot be verdicted.
 METRICS = (
     "exact_match",
@@ -20,6 +21,12 @@ METRICS = (
     "mean_abs_theta_deg",
     "max_abs_x",
     "mean_abs_force",
+    "pred_mse_unseen",
+    "pred_mse_seen",
+    # The Time Machine study (harness/templates/tm.py).
+    "support_share_trend",
+    "support_share_change",
+    "support_share_latest",
 )
 _BRACKET = re.compile(r"\[([^\]]*)\]")
 _SID = re.compile(r"\bS\d+\b")
@@ -91,10 +98,25 @@ the start angle and the masses as settings. It runs on the CPU in seconds, and o
 a 3D video of a run. Each simulation experiment compares one or more named configurations, and
 measures seconds_balanced, mean_abs_theta_deg, max_abs_x or mean_abs_force. Give it
 est_gpu_minutes 1; it uses none.
+A question about friction, contact, sim-to-real, domain randomization or learned dynamics models is
+planned on the MuJoCo Hopper template: Gymnasium Hopper-v5, a ridge-regression dynamics model fit to
+random-action rollouts, with train_friction and test_friction ranges, episodes, steps and seed as
+settings. It runs on the CPU in seconds, and on request renders a video. Each experiment compares
+named configurations, and measures pred_mse_unseen (error at the held-out test friction) or
+pred_mse_seen. Give it est_gpu_minutes 1; it uses none.
+A market, adoption, sentiment or "how has X changed over time" question is planned as a Time
+Machine study instead: the same web search run at 4-8 past as_of dates (Keenable's Time Machine
+returns the web as it was then), a dataset with time as an axis, and each result labelled support,
+oppose or neutral by keyword lists stated in the plan. Each experiment is one query with its dates
+and terms, and measures support_share_trend (slope of the support share per year),
+support_share_change (latest minus first) or support_share_latest. At most 30 web searches per run.
+Give it est_gpu_minutes 1; it uses none.
 Write `intent` in at most two sentences: the question, and which measured result answers it.
-Write 1-3 hypotheses of one or two sentences each, and 2-3 experiments.
+Write 1-3 hypotheses of one or two sentences each, and 2-3 experiments. Each hypothesis runs
+in its own sandbox, in parallel with the others, so a hypothesis needs its own experiments,
+baseline included, and prefer 2-3 independent hypotheses when the question allows.
 Cite sources by id, one per bracket, e.g. [S1] [S2], and only ids given.
-`measures` is exactly exact_match or lenient_match for LoRA, or one of the four simulation measures.
+`measures` is exactly exact_match or lenient_match for LoRA, or one of the simulation or Time Machine measures above.
 est_gpu_minutes is an honest estimate."""
 
 

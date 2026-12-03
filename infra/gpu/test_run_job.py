@@ -191,6 +191,14 @@ def test_legacy_run_takes_every_gpu_of_the_node(tmp_path):
     assert "--gres=shard:16" in log.read_text().splitlines()
 
 
+def test_run_with_shares_takes_part_of_a_gpu(tmp_path):
+    srun, log = _fake_srun(tmp_path)
+    res = _call(tmp_path, "run run-1t2 E1 60:2 -- nvidia-smi", stdin=_tar({}), PH_SRUN=srun)
+    assert res.returncode == 0, res.stderr
+    assert "--gres=shard:2" in log.read_text().splitlines()
+    assert _call(tmp_path, "run run-1 E1 60:0 -- x", PH_SRUN=srun).returncode != 0
+
+
 def test_step_runs_the_container_on_the_allocated_gpu_and_cleans_up(tmp_path):
     calls = tmp_path / "docker.calls"
     docker = tmp_path / "docker"

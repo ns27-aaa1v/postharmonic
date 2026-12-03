@@ -6,13 +6,14 @@ import base64
 import hashlib
 import io
 import json
+import secrets
 import tarfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from dbos import DBOS
+from dbos import DBOS, SetWorkflowID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,7 +23,7 @@ from app.config import get_settings
 from app.db import get_engine
 from app.llm import PlanDraft, make_plan, score_relevance, watch_topic, write_queries
 from app.models import EventRow, ProjectRow, RunRow
-from app.schemas import Limits, Plan, Source
+from app.schemas import Findings, Limits, Plan, Source
 from app.sources import fulltext_urls, quote_in, read_depth
 
 MAX_SOURCES = 8
@@ -180,14 +181,51 @@ def _run(s: Session, run_id: str) -> RunRow:
     return s.get(RunRow, run_id)
 
 
-def _bundle(project: ProjectRow, gpu_key: str) -> bytes:
+def split_tracks(plan: dict, max_tracks: int) -> list[list[str]]:
+    """Hypothesis ids per parallel track: one hypothesis (with its own experiments) per sandbox,
+    dealt round-robin when there are more hypotheses than tracks. Under two tracks, none."""
+    hyps = [h["id"] for h in plan.get("hypotheses", [])]
+    tested = {e["hypothesis_id"] for e in plan.get("experiments", [])}
+    hyps = [h for h in hyps if h in tested]
+    n = min(len(hyps), max_tracks)
+    if n < 2:
+        return []
+    return [hyps[i::n] for i in range(n)]
+
+
+def track_plan(plan: dict, hypothesis_ids: list[str]) -> dict:
+    """The plan as one track sees it: only its hypotheses and their experiments, ids unchanged."""
+    keep = set(hypothesis_ids)
+    return {
+        **plan,
+        "hypotheses": [h for h in plan["hypotheses"] if h["id"] in keep],
+        "experiments": [e for e in plan["experiments"] if e["hypothesis_id"] in keep],
+    }
+
+
+def _track_note(track: str, hypothesis_ids: list[str], others: int) -> str:
+    return (
+        f"> **You are track {track}**, one of {others + 1} sandboxes working on this question in "
+        f"parallel. You test only {', '.join(hypothesis_ids)}; plan.json lists only your "
+        "hypotheses and experiments, and the other tracks test the rest. Give verdicts only for "
+        "yours.\n\n"
+    )
+
+
+def _bundle(
+    project: ProjectRow, gpu_key: str, run: RunRow | None = None, n_tracks: int = 0
+) -> bytes:
     """One gzip tar: the harness under harness/, the run's files under work/."""
     files: dict[str, bytes] = {}
     for name in ("ph", "run.sh", "bootstrap.sh", "guard", "settings.json"):
         files[f"harness/{name}"] = (HARNESS / name).read_bytes()
     brief = (HARNESS / "BRIEF.md").read_text().replace("{question}", project.question)
+    plan = project.plan
+    if run is not None and run.track:
+        plan = track_plan(plan, run.hypothesis_ids)
+        brief = _track_note(run.track, run.hypothesis_ids, n_tracks - 1) + brief
     files["work/BRIEF.md"] = brief.encode()
-    files["work/plan.json"] = json.dumps(project.plan, indent=1).encode()
+    files["work/plan.json"] = json.dumps(plan, indent=1).encode()
     files["work/sources.json"] = json.dumps(project.sources, indent=1).encode()
     for sid, text in (project.papers or {}).items():
         files[f"work/papers/{sid}.md"] = text.encode()
@@ -221,7 +259,12 @@ async def launch_step(run_id: str) -> str:
             run.sandbox_id = sid
             s.commit()
         project = s.get(ProjectRow, run.project_id)
-        bundle = _bundle(project, st.gpu_ssh_private_key.get_secret_value())
+        n_tracks = (
+            len(s.scalars(select(RunRow.id).where(RunRow.parent_id == run.parent_id)).all())
+            if run.parent_id
+            else 0
+        )
+        bundle = _bundle(project, st.gpu_ssh_private_key.get_secret_value(), run, n_tracks)
         budget = run.gpu_budget_seconds
         web_token = run.web_token or ""
     code, _ = await boat.exec(sid, "test -e /work/agent.jsonl", timeout=10)
@@ -255,6 +298,9 @@ async def launch_step(run_id: str) -> str:
             "ANTHROPIC_API_KEY": st.anthropic_api_key.get_secret_value(),
             "PH_API_URL": st.public_base_url,
             "PH_RUN_TOKEN": web_token,
+            # A track's GPU jobs take its slice of the pool; a single run takes whole GPUs, so it
+            # sends no shares at all, as before tracks existed.
+            **({"PH_GPU_SHARES": str(max(1, st.gpu_shares // n_tracks))} if n_tracks else {}),
         },
     )
     with Session(get_engine()) as s:
@@ -321,6 +367,8 @@ async def poll_step(run_id: str) -> dict:
             if r.payload.get("type") in ("experiment", "metric", "heartbeat")
         ]
         last = max((r.ts for r in progress), default=run.started_at)
+        if run.parent_id:
+            _roll_up(s, run.parent_id)
         s.commit()
         now = datetime.now(UTC)
         return {
@@ -328,6 +376,19 @@ async def poll_step(run_id: str) -> dict:
             "elapsed": (now - _aware(run.started_at)).total_seconds(),
             "idle": (now - _aware(last)).total_seconds(),
         }
+
+
+def _roll_up(s: Session, parent_id: str) -> None:
+    """The parent run's experiments, GPU time and last event, summed over its tracks."""
+    parent = _run(s, parent_id)
+    tracks = s.scalars(select(RunRow).where(RunRow.parent_id == parent_id)).all()
+    parent.experiments = [x for t in tracks for x in (t.experiments or [])]
+    parent.gpu_seconds = sum(t.gpu_seconds or 0 for t in tracks)
+    seen = [t.last_event_at for t in tracks if t.last_event_at]
+    if seen:
+        parent.last_event_at = max(seen)
+    if parent.status == "starting" and any(t.status == "running" for t in tracks):
+        parent.status = "running"
 
 
 def _aware(t: datetime) -> datetime:
@@ -344,8 +405,8 @@ async def _read_all(sid: str, path: str) -> bytes:
             return out
 
 
-@DBOS.step()
-async def finish_step(run_id: str, stop_reason: str | None) -> None:
+async def _gather(run_id: str, stop_reason: str | None):
+    """A run's findings from its VM (or None), the failure to record, and its stored media."""
     with Session(get_engine()) as s:
         run = _run(s, run_id)
         sid, project_id = run.sandbox_id, run.project_id
@@ -378,9 +439,20 @@ async def finish_step(run_id: str, stop_reason: str | None) -> None:
             DBOS.logger.warning(f"run {run_id}: videos not copied: {e!r}")
     if stop_reason:
         failure = {"stage": "run", "service": "harness", "message": stop_reason}
+    if findings is not None:
+        with Session(get_engine()) as s:
+            findings.media = media.store(s, project_id, run_id, videos)
+            s.commit()
+    return findings, failure
+
+
+@DBOS.step()
+async def finish_step(run_id: str, stop_reason: str | None) -> None:
+    findings, failure = await _gather(run_id, stop_reason)
     finished = findings is not None and not stop_reason
     with Session(get_engine()) as s:
         run = _run(s, run_id)
+        project_id = run.project_id
         project = s.get(ProjectRow, project_id)
         charge = pricing.charge(run.gpu_seconds, finished, run.credits_reserved)
         ledger.settle(s, run_id, project_id, charge, run.credits_reserved)
@@ -391,9 +463,12 @@ async def finish_step(run_id: str, stop_reason: str | None) -> None:
         project.status = "done" if finished else "failed"
         project.failure = failure
         if findings is not None:
-            findings.media = media.store(s, project_id, run_id, videos)
             project.findings = findings.model_dump(mode="json")
         s.commit()
+    await _consume(run_id, customer, charge)
+
+
+async def _consume(run_id: str, customer: str | None, charge: int) -> None:
     if customer:
         ref = await creem.consume(customer, charge, f"{run_id}:settle")
         with Session(get_engine()) as s:
@@ -404,10 +479,12 @@ async def finish_step(run_id: str, stop_reason: str | None) -> None:
 @DBOS.step()
 async def collect_step(run_id: str) -> list[dict]:
     """Copies the run's finished experiments' out/ (weights, metrics) from the GPU box to
-    ARTIFACTS_DIR. Reads jobs.jsonl from the VM, so it runs before stop_step."""
+    ARTIFACTS_DIR. Reads jobs.jsonl from the VM, so it runs before stop_step. A track's models
+    are filed under its parent run, where listings look for them."""
     st = get_settings()
     with Session(get_engine()) as s:
-        sid = _run(s, run_id).sandbox_id
+        run = _run(s, run_id)
+        sid, dest = run.sandbox_id, run.parent_id or run_id
     jobs = runlog.parse(runlog.split_complete_lines(await _read_all(sid, "/work/jobs.jsonl"))[0])
     return await asyncio.to_thread(
         artifacts.collect_run,
@@ -416,6 +493,7 @@ async def collect_step(run_id: str) -> list[dict]:
         run_id,
         jobs,
         st.artifacts_dir,
+        dest,
     )
 
 
@@ -457,31 +535,161 @@ async def create_monitor_step(run_id: str) -> None:
     await create_watch(project_id)
 
 
-@DBOS.workflow()
-async def run_project(run_id: str) -> None:
+async def _drive(run_id: str) -> str | None:
+    """Starts the run's VM and polls it until done or a cap; returns why it was stopped, if."""
     cap = get_settings().run_cap_seconds
-    stop_reason = None
     try:
         await launch_step(run_id)
         while True:
             state = await poll_step(run_id)
             if state["done"]:
-                break
+                return None
             if state["elapsed"] > cap:
-                stop_reason = f"stopped at the {cap // 60}-minute wall-clock limit"
-                break
+                return f"stopped at the {cap // 60}-minute wall-clock limit"
             if state["idle"] > NO_PROGRESS_S:
-                stop_reason = f"stopped after {NO_PROGRESS_S // 60} minutes without a job or metric"
-                break
+                return f"stopped after {NO_PROGRESS_S // 60} minutes without a job or metric"
     except Exception as e:  # noqa: BLE001 - the run still settles and the VM still stops
-        stop_reason = f"run failed: {type(e).__name__}: {str(e)[:200]}"
-    await finish_step(run_id, stop_reason)
+        return f"run failed: {type(e).__name__}: {str(e)[:200]}"
+
+
+async def _collect_and_stop(run_id: str) -> None:
     try:
         collected = await collect_step(run_id)
         DBOS.logger.info(f"collected {len(collected)} artifacts for {run_id}")
     except Exception:  # noqa: BLE001 - a failed copy must not fail a finished run or keep the VM up
         DBOS.logger.exception("collecting artifacts failed")
     await stop_step(run_id)
+
+
+@DBOS.step()
+async def tracks_step(run_id: str) -> list[str]:
+    """Creates one run per parallel track (idempotent); returns their ids, or [] for one VM."""
+    st = get_settings()
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        existing = s.scalars(
+            select(RunRow.id).where(RunRow.parent_id == run_id).order_by(RunRow.id)
+        ).all()
+        if existing:
+            return list(existing)
+        plan = s.get(ProjectRow, run.project_id).plan or {}
+        groups = split_tracks(plan, st.max_tracks)
+        minutes = {e["id"]: e.get("est_gpu_minutes", 1) for e in plan.get("experiments", [])}
+        total = sum(minutes.values()) or 1
+        ids = []
+        for i, hyps in enumerate(groups, 1):
+            mine = sum(minutes[e["id"]] for e in plan["experiments"] if e["hypothesis_id"] in hyps)
+            tid = f"{run_id}t{i}"
+            s.add(
+                RunRow(
+                    id=tid,
+                    project_id=run.project_id,
+                    parent_id=run_id,
+                    track=f"T{i}",
+                    hypothesis_ids=hyps,
+                    status="starting",
+                    # Each track gets the GPU budget in proportion to its experiments' estimates.
+                    gpu_budget_seconds=max(60, run.gpu_budget_seconds * mine // total),
+                    credits_reserved=0,  # the parent run holds the credits for all tracks
+                    web_token=secrets.token_hex(24),
+                )
+            )
+            ids.append(tid)
+        s.commit()
+        return ids
+
+
+@DBOS.step()
+async def finish_track_step(run_id: str, stop_reason: str | None) -> None:
+    findings, failure = await _gather(run_id, stop_reason)
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        run.status = "done" if findings is not None and not stop_reason else "failed"
+        run.ended_at = datetime.now(UTC)
+        run.findings = findings.model_dump(mode="json") if findings is not None else None
+        run.failure = failure["message"][:300] if failure else None
+        _roll_up(s, run.parent_id)
+        s.commit()
+
+
+@DBOS.workflow()
+async def run_track(run_id: str) -> None:
+    """One parallel track: its own VM and agent, from launch to its own findings."""
+    stop_reason = await _drive(run_id)
+    await finish_track_step(run_id, stop_reason)
+    await _collect_and_stop(run_id)
+
+
+def merge_findings(tracks: list[tuple[str, list[str], dict]]) -> dict:
+    """One project's findings from its tracks' (track, hypothesis ids, findings)."""
+    merged = {"hypotheses": [], "experiments": [], "next_directions": [], "media": []}
+    jobs, metrics, reports = [], [], []
+    for track, hyps, f in tracks:
+        merged["hypotheses"] += f.get("hypotheses", [])
+        merged["experiments"] += f.get("experiments", [])
+        merged["media"] += f.get("media", [])
+        merged["next_directions"] += [
+            d for d in f.get("next_directions", []) if d not in merged["next_directions"]
+        ]
+        prov = f.get("provenance") or {}
+        jobs += prov.get("jobs", [])
+        metrics += prov.get("metrics", [])
+        reports.append(f"## Track {track}: {', '.join(hyps)}\n\n{f.get('report_md', '').strip()}")
+    merged["report_md"] = "\n\n".join(reports)
+    merged["provenance"] = {"jobs": jobs, "metrics": metrics}
+    return merged
+
+
+@DBOS.step()
+async def merge_step(run_id: str) -> None:
+    """Settles the parent run once, over all its tracks, and stores the merged findings."""
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        project = s.get(ProjectRow, run.project_id)
+        tracks = s.scalars(
+            select(RunRow).where(RunRow.parent_id == run_id).order_by(RunRow.id)
+        ).all()
+        _roll_up(s, run_id)
+        good = [(t.track, t.hypothesis_ids, t.findings) for t in tracks if t.findings]
+        failed = [f"{t.track}: {t.failure or 'no findings'}" for t in tracks if not t.findings]
+        finished = bool(good)
+        charge = pricing.charge(run.gpu_seconds, finished, run.credits_reserved)
+        ledger.settle(s, run_id, run.project_id, charge, run.credits_reserved)
+        customer = ledger.last_customer(s)
+        run.status = "done" if finished else "failed"
+        run.ended_at = datetime.now(UTC)
+        run.credits_charged = charge
+        project.status = run.status
+        project.failure = (
+            {"stage": "run", "service": "harness", "message": "; ".join(failed)[:500]}
+            if failed and not finished
+            else None
+        )
+        if good:
+            project.findings = Findings.model_validate(merge_findings(good)).model_dump(mode="json")
+        s.commit()
+    await _consume(run_id, customer, charge)
+
+
+@DBOS.workflow()
+async def run_project(run_id: str) -> None:
+    track_ids = await tracks_step(run_id)
+    if track_ids:
+        # Every track starts at once, each in its own VM; the parent waits for all of them.
+        handles = []
+        for tid in track_ids:
+            with SetWorkflowID(f"run-{tid}"):
+                handles.append(await DBOS.start_workflow_async(run_track, tid))
+        for h in handles:
+            try:
+                await h.get_result()
+            except Exception:  # noqa: BLE001 - one failed track must not lose the others
+                DBOS.logger.exception(f"track of {run_id} failed")
+        await merge_step(run_id)
+    else:
+        stop_reason = await _drive(run_id)
+        await finish_step(run_id, stop_reason)
+        await _collect_and_stop(run_id)
     try:
         await create_monitor_step(run_id)
     except Exception:  # noqa: BLE001 - a missing watch must not fail a finished run

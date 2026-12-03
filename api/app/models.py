@@ -45,7 +45,14 @@ class ProjectRow(Base):
 class RunRow(Base):
     __tablename__ = "runs"
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), unique=True)
+    # One main run per project (parent_id None); with parallel tracks, one more run per track,
+    # each in its own sandbox VM, under the same project.
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    parent_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    track: Mapped[str | None] = mapped_column(String(8), nullable=True)  # T1, T2, ...
+    hypothesis_ids: Mapped[list] = mapped_column(JSON, default=list)  # a track's hypotheses
+    findings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # a track's own findings
+    failure: Mapped[str | None] = mapped_column(String(300), nullable=True)
     status: Mapped[str] = mapped_column(String(16))
     sandbox_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     agent_offset: Mapped[int] = mapped_column(Integer, default=0)

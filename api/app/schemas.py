@@ -86,6 +86,21 @@ class RunExperiment(BaseModel):
     metrics: list[Metric] = []
 
 
+class RunTrack(BaseModel):
+    """One parallel track: its own sandbox VM and agent, testing its own hypotheses."""
+
+    id: str  # T1, T2, ...
+    hypothesis_ids: list[str]
+    status: RunStatus
+    started_at: datetime
+    ended_at: datetime | None = None
+    gpu_seconds: float = 0
+    gpu_budget_seconds: int = 0
+    web_calls: int = 0
+    experiments: list[RunExperiment] = []
+    failure: str | None = None
+
+
 class Run(BaseModel):
     status: RunStatus
     started_at: datetime
@@ -97,6 +112,7 @@ class Run(BaseModel):
     credits_reserved: int
     credits_charged: int | None = None
     experiments: list[RunExperiment] = []
+    tracks: list[RunTrack] = []  # empty when the run is a single sandbox
 
 
 class HypothesisVerdict(BaseModel):
@@ -203,6 +219,7 @@ class Event(BaseModel):
     name: str | None = None
     value: float | None = None
     gpu_seconds: float | None = None
+    track: str | None = None  # which parallel track's sandbox the event came from
 
 
 class LedgerEntry(BaseModel):
@@ -378,3 +395,41 @@ class LicenseOut(BaseModel):
     listing_id: str
     status: Literal["pending", "paid"]
     download_url: str | None = None  # set once CREEM's webhook confirms the payment
+
+
+class ComputeOffer(BaseModel):
+    id: str  # sandbox | gpu_share | gpu_minute
+    title: str
+    unit: str
+    credits: float
+    detail: str
+
+
+class GpuJob(BaseModel):
+    name: str  # ph-<run>-<exp>[-<job>]
+    state: str  # running | pending | ...
+    shares: int
+    run_id: str | None = None
+    experiment_id: str | None = None
+    elapsed: str = ""
+
+
+class GpuPool(BaseModel):
+    gpu: str
+    shares_total: int
+    shares_busy: int = 0
+    reachable: bool  # false: the GPU box did not answer; the price list still holds
+    jobs: list[GpuJob] = []
+
+
+class Compute(BaseModel):
+    """GET /api/compute: what credits buy, what it costs, and the GPU pool right now."""
+
+    offers: list[ComputeOffer]
+    credit_cents: float | None  # euro cents per credit at the best pack
+    available_credits: int
+    min_run_credits: int  # what approve holds for one sandbox and one GPU minute
+    unlocked: bool  # available_credits covers the smallest run; else the paywall shows
+    sandboxes_live: int
+    max_tracks: int
+    pool: GpuPool

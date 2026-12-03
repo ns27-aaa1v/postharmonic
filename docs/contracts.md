@@ -39,6 +39,10 @@ Citations in `report_md`, in `HypothesisVerdict.evidence` and in hypothesis text
 
 CREEM's `checkout.completed` webhook (`/api/webhooks/creem`, signature checked) marks the license paid when the product is a listing's, keyed on the checkout id so a resend changes nothing; any other product is a credit pack, as before. Test mode by default (`CREEM_API_BASE=https://test-api.creem.io/v1`, key `creem_test_…`); `infra/creem_products.py` creates the two credit-pack products once and prints `PRICING__PACKS`.
 
+### Compute: `GET /api/compute` (`api/app/compute.py`)
+
+What credits buy and what the GPU pool is doing now, for the compute page and its paywall. `offers[]` lists the research sandbox (per run), a GPU share (a quarter GPU, per share-minute) and a whole GPU-minute, each with its price in credits. `credit_cents` is the euro price of a credit at the best pack. `unlocked` is false while `available_credits` is under `min_run_credits` (one sandbox and one GPU minute): the page then shows the credit packs instead of a start button, and approve answers 402 as before. `pool` is `{gpu, shares_total, shares_busy, reachable, jobs[] {name, state, shares, run_id, experiment_id, elapsed}}`, read from `run-job queue` at most every 5 s; with the GPU box unreachable, `reachable` is false and the rest still answers. `sandboxes_live` counts live VMs.
+
 ### Graph view: `GET /api/projects/{id}/graph`
 
 Returns `Graph` (`api/app/graph.py`). Poll it like the project while the run is live; it is built from recorded data only (plan, run events, `jobs.jsonl` provenance, saved artifacts), never from an LLM, so every number in a summary was measured.
@@ -50,7 +54,17 @@ Returns `Graph` (`api/app/graph.py`). Poll it like the project while the run is 
 | `trainings[]` | `TrainingSummary` per GPU job: status, exit code, command, start and end, GPU seconds, metrics with baseline and `delta_pct`, output files and bytes, and `summary`, e.g. "J2 on E1: done after 3m29s GPU; exact_match 0.862 vs baseline 0.412 (+109.2%)" |
 | `sandboxes[]` | `SandboxSummary` per sandbox: status, duration, GPU used of budget, jobs total, ok and failed, experiments done, web calls, credits, verdict counts, each experiment's best metric, models saved, and `summary`, e.g. "T1 done after 11m00s: 2 GPU jobs (2 ok, 0 failed), 7.5 of 10 GPU-min; 1 refuted, 1 supported; best E1 exact_match 0.862 vs baseline 0.412 (+109.2%)" |
 
-During a run, jobs come from the live events (start, end, GPU seconds, metrics); once it ends, `jobs.jsonl` fills in exit codes and outputs. Today a run has one sandbox, `T1`; multi-track runs add one `sandbox` node per track.
+During a run, jobs come from the live events (start, end, GPU seconds, metrics); once it ends, `jobs.jsonl` fills in exit codes and outputs. A single-sandbox run is `T1`; a run with parallel tracks has one `sandbox` node and one `SandboxSummary` per track, and each experiment hangs off its track's sandbox.
+
+### Parallel tracks: one sandbox per hypothesis
+
+When the approved plan has 2 or more hypotheses with experiments, the run starts one Boat VM per hypothesis at the same time (up to `MAX_TRACKS`, default 3; more hypotheses are dealt round-robin). Each track:
+
+- has its own agent, `plan.json` holding only its hypotheses and experiments (ids unchanged), and a BRIEF that says which track it is;
+- gets the GPU budget in proportion to its experiments' `est_gpu_minutes`, and its own `ph web` token and call limit;
+- sends GPU jobs for `GPU_SHARES / tracks` quarter-GPU shares (`run … TIMEOUT:SHARES`), so tracks' jobs share the GPU side by side.
+
+The parent run holds the credits once, and settles once over all tracks' GPU time. The project's findings are the tracks' findings merged: every verdict, experiment and job, with the report in one section per track. A failed track does not fail the run if another finished. `run.tracks[]` is `{id, hypothesis_ids, status, started_at, ended_at, gpu_seconds, gpu_budget_seconds, web_calls, experiments, failure}`, and every event carries `track` (`T1`…, or null for a single-sandbox run).
 
 ## 2. API ↔ infra
 
@@ -94,7 +108,7 @@ Reached only as `ph@<GPU_HOST>`, whose `authorized_keys` line is `command="/opt/
 
 | Command (`SSH_ORIGINAL_COMMAND`) | stdin | stdout | Exit |
 |---|---|---|---|
-| `run <run_id> <exp_id> <timeout_s> -- <cmd...>` | tar of the experiment directory, without `out/` | the job's stdout and stderr, streamed | the job's code; 124 on timeout; 2 on bad usage |
+| `run <run_id> <exp_id> <timeout_s>[:<shares>] -- <cmd...>` (shares 1-99: a parallel track's slice; none: the whole node) | tar of the experiment directory, without `out/` | the job's stdout and stderr, streamed | the job's code; 124 on timeout; 2 on bad usage |
 | `fetch <run_id> <exp_id>` | nothing | tar of `/data/exp/<run_id>/<exp_id>/out/` | 0 |
 | `job <token> -- <cmd...>` (pivot, multi-track) | tar of the experiment directory | the job's output, streamed (after any wait in the Slurm queue) | the job's code; 124 on timeout; 3 if the token is refused |
 | `put <run_id> <name>` (pivot) | tar of a dataset, at most 200 MB | nothing | 0; 4 if it exists, escapes or is too big |
