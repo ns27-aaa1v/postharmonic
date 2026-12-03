@@ -1,8 +1,15 @@
+import hashlib
+import http.server
 import importlib.machinery
 import importlib.util
 import json
 import os
 import pathlib
+import shutil
+import threading
+from typing import ClassVar
+
+import pytest
 
 HERE = pathlib.Path(__file__).parent
 _loader = importlib.machinery.SourceFileLoader("ph", str(HERE / "ph"))
@@ -268,3 +275,114 @@ def test_check_9_accepts_a_per_rank_metric_of_the_planned_measure(tmp_path, monk
     assert not any("H1" in p for p in ph.check_results(tmp_path))
     (tmp_path / "results.json").write_text(json.dumps(_results(cite="[E1:exact_matches]")))
     assert any("H1" in p for p in ph.check_results(tmp_path))
+
+
+class _WebStub(http.server.BaseHTTPRequestHandler):
+    """Plays the API's /api/runs/<run>/web/<kind> endpoints; replies are set per test by kind."""
+
+    replies: ClassVar[dict] = {}
+    seen: ClassVar[list] = []
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        _WebStub.seen.append((self.path, self.headers.get("Authorization"), body))
+        status, payload = _WebStub.replies[self.path.rsplit("/", 1)[-1]]
+        data = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    _base(tmp_path, monkeypatch)
+    _WebStub.replies, _WebStub.seen = {}, []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _WebStub)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for proxy in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"):
+        monkeypatch.delenv(proxy, raising=False)
+    monkeypatch.setenv("PH_API_URL", f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.setenv("PH_RUN_ID", "run-x")
+    monkeypatch.setenv("PH_RUN_TOKEN", "tok")
+    yield _WebStub
+    server.shutdown()
+
+
+SEARCH_REPLY = {"as_of": "2025-06-01T00:00:00Z", "results": [
+    {"title": "LoRA ranks", "url": "https://example.org/lora", "snippet": "s",
+     "published_at": "2024-02-01T00:00:00Z", "acquired_at": "2024-02-03T00:00:00Z"}]}
+FETCH_REPLY = {"url": "https://example.org/lora", "status": "ok", "title": "LoRA ranks",
+               "acquired_at": "2024-02-03T00:00:00Z", "published_at": None, "content": "Rank 8 is enough.",
+               "truncated": False, "total_chars": 17}
+
+
+def test_web_search_writes_the_response_and_records_a_job(web, tmp_path, capsys):
+    web.replies["search"] = (200, SEARCH_REPLY)
+    assert ph.main(["web", "search", "lora rank", "--as-of", "2025-06-01", "--n", "3"]) == 0
+
+    path, auth, body = web.seen[-1]
+    assert (path, auth) == ("/api/runs/run-x/web/search", "Bearer tok")
+    assert body == {"query": "lora rank", "as_of": "2025-06-01T00:00:00Z", "max_results": 3}
+    written = tmp_path / "web" / "W1.json"
+    assert json.loads(written.read_text()) == SEARCH_REPLY
+    job = _jobs(tmp_path)[-1]
+    assert (job["kind"], job["exit_code"], job["gpu_seconds"], job["inputs"]) == ("web", 0, 0, [])
+    assert job["command"] == "ph web search 'lora rank' --as-of 2025-06-01 --n 3"
+    assert job["outputs"] == [{"path": "web/W1.json", "bytes": written.stat().st_size,
+                               "sha256": hashlib.sha256(written.read_bytes()).hexdigest()}]
+    out = capsys.readouterr().out
+    assert "LoRA ranks" in out and "https://example.org/lora" in out and "2024-02-03" in out
+
+
+def test_web_fetch_writes_the_page_text(web, tmp_path, capsys):
+    web.replies["fetch"] = (200, FETCH_REPLY)
+    web.replies["search"] = (200, SEARCH_REPLY)
+    assert ph.main(["web", "search", "lora"]) == 0
+    assert ph.main(["web", "fetch", "https://example.org/lora", "--as-of", "2025-06-01T12:00:00Z"]) == 0
+
+    assert web.seen[-1][2] == {"url": "https://example.org/lora", "as_of": "2025-06-01T12:00:00Z"}
+    assert web.seen[0][2]["as_of"] is None and web.seen[0][2]["max_results"] == 8
+    assert (tmp_path / "web" / "W2.md").read_text() == "Rank 8 is enough."
+    assert _jobs(tmp_path)[-1]["outputs"][0]["path"] == "web/W2.md"
+    out = capsys.readouterr().out
+    assert "W2.md" in out and "17 chars" in out and "2024-02-03" in out and "ok" in out
+
+
+@pytest.mark.parametrize("status", [401, 429])
+def test_web_refusal_prints_the_detail_and_records_a_failed_job(web, tmp_path, capsys, status):
+    web.replies["search"] = (status, {"detail": "the run has made 30 web calls"})
+    assert ph.main(["web", "search", "lora"]) == 3
+    assert "the run has made 30 web calls" in capsys.readouterr().err
+    job = _jobs(tmp_path)[-1]
+    assert (job["kind"], job["exit_code"], job["outputs"]) == ("web", 1, [])
+
+
+def test_web_rejects_a_malformed_date_before_calling(web):
+    assert ph.main(["web", "search", "lora", "--as-of", "June 2025"]) == 2
+    assert web.seen == []
+
+
+def test_finish_still_passes_with_web_jobs(web, tmp_path, monkeypatch):
+    web.replies["search"] = (200, SEARCH_REPLY)
+    assert ph.main(["web", "search", "lora"]) == 0
+    _measured(tmp_path, monkeypatch)
+    assert ph.check_results(tmp_path) == []
+
+
+def test_a_metric_from_a_job_that_read_web_files_traces_to_the_snapshot(web, tmp_path, monkeypatch):
+    web.replies["fetch"] = (200, FETCH_REPLY)
+    assert ph.main(["web", "fetch", "https://example.org/lora", "--as-of", "2025-06-01"]) == 0
+    exp_dir = tmp_path / "exp" / "E1"
+    (exp_dir / "web").mkdir(parents=True)
+    shutil.copy(tmp_path / "web" / "W1.md", exp_dir / "web" / "W1.md")
+    _measured(tmp_path, monkeypatch)
+
+    fetched, built = _jobs(tmp_path)[0], _jobs(tmp_path)[1]
+    snapshot = next(i for i in built["inputs"] if i["path"] == "web/W1.md")
+    assert snapshot["sha256"] == fetched["outputs"][0]["sha256"]
+    assert ph.check_results(tmp_path) == []
