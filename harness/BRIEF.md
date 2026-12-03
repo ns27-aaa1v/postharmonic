@@ -80,7 +80,7 @@ ph run E1 -- bash sim.sh                                  # metrics only, a few 
 ph run E1 -- bash sim.sh --render angle_only.json         # a config you wrote, plus a video
 ```
 
-Each run writes `out/<config>.json` with `balanced`, `seconds_balanced`, `failure` (`angle` past 12° or `track` past 2.4 m), `mean_abs_theta_deg`, `max_abs_x` and `mean_abs_force`. Record them with `ph metric E1 seconds_balanced <value> --from out/sim.json`. `--render` also writes `out/<config>.mp4`, a 3D video of that run, and takes a few minutes. Render when the question asks to see the behaviour, and then render the configurations the verdicts rest on.
+Each run writes `out/<config>.json` with `balanced`, `seconds_balanced`, `failure` (`angle` past 12° or `track` past 2.4 m), `mean_abs_theta_deg`, `max_abs_x` and `mean_abs_force`. Record one metric per configuration and measure, named `<measures>_<config>`, for example `ph metric E1 seconds_balanced_angle_only <value> --from out/angle_only.json`; `ph finish` accepts `[E1:seconds_balanced_angle_only]` as citing the plan's `seconds_balanced`. `--render` also writes `out/<config>.mp4`, a 3D video of that run, and takes a few minutes. Render when the question asks to see the behaviour, and then render the configurations the verdicts rest on.
 
 ## Citations
 
