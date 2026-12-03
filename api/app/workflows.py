@@ -373,10 +373,7 @@ async def finish_step(run_id: str, stop_reason: str | None) -> None:
     videos: list[media.Video] = []
     if findings is not None:
         try:
-            # The validated jobs: media.collect reads Job.outputs, and jobs.jsonl's raw dicts
-            # have no such attribute (every run's videos failed to copy before this).
-            prov = findings.provenance
-            videos = await media.collect(sid, prov.jobs if prov else [])
+            videos = await media.collect(sid, jobs)
         except Exception as e:  # noqa: BLE001 - a video that cannot be copied never fails a run
             DBOS.logger.warning(f"run {run_id}: videos not copied: {e!r}")
     if stop_reason:
