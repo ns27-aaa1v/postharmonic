@@ -19,6 +19,9 @@ import time
 import httpx
 from mcp.server.mcpserver import MCPServer
 
+# The SDK hides any other exception's message behind "Error executing tool".
+from mcp.server.mcpserver.exceptions import ToolError
+
 server = MCPServer(
     "postharmonic",
     instructions=(
@@ -38,11 +41,29 @@ def _client() -> httpx.AsyncClient:
     )
 
 
-async def _get(path: str, **params) -> dict | list:
+async def _request(
+    method: str, path: str, ok: tuple[int, ...] = (), timeout: float = 60, **kw
+) -> httpx.Response:
+    """Retries through a deploy's restart (Caddy answers 502 for ~10 s); otherwise raises with
+    the status and body, so the tool error says what went wrong."""
     async with _client() as c:
-        r = await c.get(path, params=params or None)
-        r.raise_for_status()
-        return r.json()
+        for attempt in range(5):
+            try:
+                r = await c.request(method, path, timeout=timeout, **kw)
+            except httpx.TransportError as e:
+                if attempt == 4:
+                    raise ToolError(f"{method} {path}: cannot reach postharmonic ({e})") from e
+            else:
+                if r.status_code not in (502, 503, 504) or attempt == 4:
+                    break
+            await asyncio.sleep(3)
+    if r.is_error and r.status_code not in ok:
+        raise ToolError(f"{method} {path} -> {r.status_code}: {r.text[:300]}")
+    return r
+
+
+async def _get(path: str, **params) -> dict | list:
+    return (await _request("GET", path, params=params or None)).json()
 
 
 def _project_md(p: dict) -> str:
@@ -117,10 +138,7 @@ async def research(question: str, wait_for_plan: bool = True) -> str:
 
     With wait_for_plan (default) this waits up to about 3 minutes for the map and plan.
     """
-    async with _client() as c:
-        r = await c.post("/projects", json={"question": question})
-        r.raise_for_status()
-        p = r.json()
+    p = (await _request("POST", "/projects", json={"question": question})).json()
     deadline = time.monotonic() + 180
     while wait_for_plan and p["status"] in ("mapping", "planning") and time.monotonic() < deadline:
         await asyncio.sleep(4)
@@ -137,15 +155,13 @@ async def get_project(project_id: str) -> str:
 @server.tool()
 async def approve(project_id: str) -> str:
     """Approve a planned project's plan: holds its credits and starts the run. Spends credits."""
-    async with _client() as c:
-        r = await c.post(f"/projects/{project_id}/approve")
+    r = await _request("POST", f"/projects/{project_id}/approve", ok=(402,))
     if r.status_code == 402:
         s = r.json()
         return (
             f"Not enough credits: {s['required']} needed, {s['available']} available "
             f"(short {s['shortfall']}). Suggested pack: {s['suggested_pack']}."
         )
-    r.raise_for_status()
     return _project_md(r.json())
 
 
@@ -226,18 +242,14 @@ async def credits() -> str:
 @server.tool()
 async def check_watch(project_id: str) -> str:
     """Check a finished project's watch for new papers on its topic now."""
-    async with _client() as c:
-        r = await c.post(f"/projects/{project_id}/watch/check", timeout=90)
-        r.raise_for_status()
+    r = await _request("POST", f"/projects/{project_id}/watch/check", timeout=90)
     return _project_md(r.json())
 
 
 @server.tool()
 async def follow_up(hit_id: str) -> str:
     """Start a follow-up project from a watch hit (maps and plans it; approve separately)."""
-    async with _client() as c:
-        r = await c.post(f"/watch-hits/{hit_id}/follow-up")
-        r.raise_for_status()
+    r = await _request("POST", f"/watch-hits/{hit_id}/follow-up")
     return _project_md(r.json())
 
 
