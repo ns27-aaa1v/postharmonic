@@ -1,3 +1,4 @@
+import json
 import os
 import stat
 import subprocess
@@ -45,6 +46,15 @@ def test_agent_cannot_background_work_or_wait_on_monitors(tmp_path):
     disallowed = argv[argv.index("--disallowedTools") + 1].split(",")
     assert {"Monitor", "TaskStop", "WebFetch", "WebSearch"} <= set(disallowed)
     assert env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+
+
+def test_agent_runs_with_the_guard_hook(tmp_path):
+    argv, _, _ = _run(tmp_path)
+    assert argv[argv.index("--settings") + 1] == "/opt/ph/settings.json"
+    settings = json.loads(RUN_SH.with_name("settings.json").read_text())
+    (entry,) = settings["hooks"]["PreToolUse"]
+    assert {"Bash", "Write", "Edit"} <= set(entry["matcher"].split("|"))
+    assert entry["hooks"] == [{"type": "command", "command": "/opt/ph/guard"}]
 
 
 def test_foreground_bash_can_outlast_a_gpu_job(tmp_path):

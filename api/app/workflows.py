@@ -183,7 +183,7 @@ def _run(s: Session, run_id: str) -> RunRow:
 def _bundle(project: ProjectRow, gpu_key: str) -> bytes:
     """One gzip tar: the harness under harness/, the run's files under work/."""
     files: dict[str, bytes] = {}
-    for name in ("ph", "run.sh", "bootstrap.sh"):
+    for name in ("ph", "run.sh", "bootstrap.sh", "guard", "settings.json"):
         files[f"harness/{name}"] = (HARNESS / name).read_bytes()
     brief = (HARNESS / "BRIEF.md").read_text().replace("{question}", project.question)
     files["work/BRIEF.md"] = brief.encode()
