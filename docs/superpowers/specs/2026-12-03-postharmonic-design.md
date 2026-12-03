@@ -18,7 +18,7 @@ Target: the main track (Keenable × CREEM), with the Verda challenge alongside. 
 | Keenable Monitors | Created automatically when a run finishes. Watches the project's topic; each hit can start a follow-up project. |
 | CREEM | Sells credit packs through checkout. The checkout webhook grants the credits in CREEM, and each finished run consumes its charge through CREEM's credits API. |
 | Verda Inference | Runs the planner (Kimi K3.1 Pro, `reasoning_effort: low`) and the cheap calls (DeepSeek V4.1 Flash): query writing, extraction, monitor-hit triage. |
-| Verda GPU instance | One warm A100 that runs every GPU job. |
+| Verda GPU instance | One warm H100 (`1H100.80S.30V`) that runs every GPU job. H100 is Halo's validated path; an A100 runs Halo's single-GPU LoRA only as "not validated", so it is the fallback if no H100 is in stock. |
 | Verda CPU instance | Hosts the API, the web build and Postgres behind Caddy, and gives webhooks a public HTTPS URL. |
 | Boat | One VM per run. The agent works there: writes code, runs small CPU work, dispatches GPU jobs, writes results. |
 | Halo | The training engine for post-training experiments, if its smoke job passes by 12:30. Otherwise a plain PEFT LoRA script in a stock PyTorch image replaces it. |
@@ -26,7 +26,7 @@ Target: the main track (Keenable × CREEM), with the Verda challenge alongside. 
 
 ## The one path the demo shows
 
-1. **Ask.** The user types a question, for example whether LoRA rank changes a small model's accuracy on a task.
+1. **Ask.** The user types a question. The demo question: "Does LoRA rank change how well Qwen3-0.6B learns news-topic classification from 4,000 labelled examples?" (base model vs rank 8 vs rank 64 on 500 held-out AG News rows; estimated 5 to 8 minutes of GPU time, to be measured at 12:30).
 2. **Map** (target under 20 seconds, measured at the 12:30 spike). Verda Inference writes 3 search queries. Keenable search returns candidates, and 8 concurrent Keenable fetches with `content.prompt` extract each source's claim, method and key numbers. Sources appear on the page as they land.
 3. **Plan.** The planner turns the map into hypotheses and experiments. Each experiment states what it measures and its estimated GPU minutes. The page shows the price. Mapping and planning are free.
 4. **Approve.** If available credits cover the reserve, the hold is placed and the run starts. If not, approve returns 402 and the page offers the smallest pack that covers the shortfall; CREEM checkout opens, the test card pays, the return page waits for the grant and approves again.
@@ -41,14 +41,14 @@ Every step has a loading, empty and error state.
 1 credit = €0.10. Packs through CREEM: 100 credits for €10, 500 credits for €45. CREEM's fee is 3.9% + 40c, about 8% of the €10 pack.
 
 - Map and plan: free, so the user sees the value before paying.
-- Run: a base charge plus 1 credit per GPU minute. One A100 minute costs us about €0.04, so GPU minutes carry about 2.5× margin. The base starts at 10 credits and is set from the golden run's measured agent cost (Claude Code reports it) before recording.
-- Approve places a hold of `reserve_credits = ceil(1.2 × (base + est_gpu_minutes))`. The run's GPU budget is `gpu_budget_seconds = (reserve_credits − base) × 60`.
-- GPU time is the wall-clock time of each remote job, summed per run, rounded up to whole minutes once at settle. A finished run is charged `base + gpu_minutes`; a failed run is charged its GPU minutes only. The rest of the hold is released.
+- Run: a base charge plus 2 credits per GPU minute. One H100 minute costs us $0.092 (about €0.085), so GPU minutes carry about 2.3× margin. The base starts at 10 credits and is set from the golden run's measured agent cost (Claude Code reports it) before recording.
+- Approve places a hold of `reserve_credits = ceil(1.2 × (base + 2 × est_gpu_minutes))`. The run's GPU budget is `gpu_budget_seconds = (reserve_credits − base) / 2 × 60`.
+- GPU time is the wall-clock time of each remote job, summed per run, rounded up to whole minutes once at settle. A finished run is charged `base + 2 × gpu_minutes`; a failed run is charged `2 × gpu_minutes` only. The rest of the hold is released.
 - Credits are integers.
 
 Ledger rows in Postgres have kinds `grant`, `hold`, `release` and `charge`; `available = granted − charged − held`. CREEM is called twice per money movement that matters: grant on the verified checkout webhook, and consume at settle. Both carry an idempotency key made once per operation (the checkout id; the run id plus `settle`). If CREEM's credits API fails its spike, the ledger stays local, CREEM owns checkout and the payment webhook, and the pitch says so.
 
-For Q&A: the warm A100 is a demo choice, idle it needs about 23 billed minutes an hour to break even; production boots a GPU per run. Watch is the natural recurring charge (credits per watched project per month); it is not built today.
+For Q&A: the warm H100 is a demo choice; at $5.51 an hour it needs about 26 billed minutes an hour to break even, and production boots a GPU per run. Watch is the natural recurring charge (credits per watched project per month); it is not built today.
 
 All prices live in one settings block, and `GET /api/credits` returns the packs so the web app holds no prices.
 
@@ -211,7 +211,7 @@ Harness and API lane:
 
 Infra lane:
 1. Confirm the Verda code pays for GPU and CPU instances. Older notes say coupons cover storage, serverless and inference, and a zero balance deletes volumes.
-2. A100 up; start the training image pull at once; Halo smoke SFT by 12:30, or switch to the PEFT script.
+2. H100 up from a CUDA 13 Docker image with a 200 GB OS volume; start the `halo:hopper-1.3.0` pull (14.6 GB) at once; Halo smoke SFT by 12:30, or switch to the PEFT script. The commands are in `docs/research/2026-12-03-halo-runbook.md`.
 3. SSH from a Boat VM to the GPU box.
 4. Hostname and HTTPS on the CPU host.
 
