@@ -1,21 +1,53 @@
 # Halo LoRA SFT on one Verda GPU: runbook
 
-Checked on 3 December 2026 against Halo v1.3.0 (released 1 December; `main` at `1b236ce` differs from the tag only in RL, eval-runner and kernel code, not in SFT), the Halo docs, the Verda docs, Verda's public API and the `verda` SDK 1.25.0. Sources are linked inline; repo paths refer to the Halo or SDK source at those versions. Estimates are marked as estimates, and nothing here has run on a GPU yet.
+Checked on 3 December 2026 against Halo v1.3.0 (released 1 December; `main` at `1b236ce` differs from the tag only in RL, eval-runner and kernel code, not in SFT), the Halo docs, the Verda docs, Verda's public API and the `verda` SDK 1.25.0. Sources are linked inline; repo paths refer to the Halo or SDK source at those versions.
+
+**Tested end to end** on a Verda spot H100 (`1H100.80S.30V`, FIN-01) from 11:33 to 11:44 the same day: image pull, data prep, two LoRA runs and scoring, exactly as written below. The box cost about $0.92 and was deleted afterwards. Measured numbers are marked as measured; the rest comes from the docs and source.
+
+The exact files the test ran are in [`halo-runbook-test/`](halo-runbook-test/):
+
+- `verda_box.py` creates and deletes the box with the SDK.
+- `box_test.sh` runs and times every step on the box.
+- `prep_agnews.py`, `score.py` and the two configs are the experiment itself.
+- `scores.json` is the scoring output.
+
+## Results of the test run
+
+| Model | Held-out accuracy (500 AG News test rows) | Held-out eval loss |
+|---|---|---|
+| Qwen3-0.6B, no training | 27.8% | 5.963 |
+| LoRA r=8, 80 steps | 87.8% | 0.0272 |
+| LoRA r=64, 80 steps | 89.8% | 0.0246 |
+
+Exact-match and lenient accuracy were identical for every model, so every answer was a valid label. The first three base-model answers were all "Sports", and 27.8% is near the 25% of a constant guess, so the base model does not do this task zero-shot. Rank 64 beat rank 8 by 2.0 points on 500 rows, which is within the noise of one seed.
+
+| Step on the box | Measured |
+|---|---|
+| Order to `running` | 26 s |
+| `docker pull` of `hopper-1.3.0` | 5 min 23 s |
+| Data prep (`prep_agnews.py`, 4,000 + 500 rows) | 12 s |
+| Scoring smoke on 16 rows, including the first Qwen3-0.6B download | 21 s |
+| LoRA r=8 run, container start to exit | 66 s (30 s of training) |
+| LoRA r=64 run, container start to exit | 54 s (25 s of training) |
+| Scoring base, r=8 and r=64 on 500 rows | 22 s |
+| **The demo experiment (prep, two runs, scoring)** | **2 min 34 s** |
+
+The demo experiment uses about a quarter of the 10-minute budget, so it has room for a wider sweep, for example four ranks.
 
 ## Summary
 
 | Question | Answer |
 |---|---|
 | GPU and image | H100 with `public.ecr.aws/whitecircle/halo:hopper-1.3.0` (validated). An A100 takes `:blackwell-1.3.0` for single-GPU LoRA only, marked "not validated". |
-| Image size | 14.6 GB compressed (hopper), about 30–32 GB on disk. Pull it once at box setup, never in the demo path. |
+| Image size | 14.6 GB compressed (hopper); `docker image ls` showed 47.4 GB after the pull, which took 5 min 23 s (measured). Pull it once at box setup, never in the demo path. |
 | Config | Adapt `examples/sft/qwen3/qwen3-4b-ultrachat-lora.yaml` to Qwen3-0.6B; full config below. |
 | Data | JSONL, one conversation per row under `prompt`: `[{"role": "user", ...}, {"role": "assistant", ...}]`. |
 | Cap | `max_steps`. Halo has no wall-clock cap, so wrap the container in `timeout`. |
 | Outputs | Log: `<output_dir>/log/run.log`. Adapter and `trainer_state.json`: `<output_dir>/checkpoint-<step>/`, written only by `save_strategy`. |
-| Scoring | No Halo tool scores SFT accuracy. Run a short transformers + peft script in the same container (below; not yet run). |
+| Scoring | No Halo tool scores SFT accuracy. A short transformers + peft script in the same container (below) scored three models on 500 rows in 22 s. |
 | Ray or launcher config | None. One process runs as plain `python`. |
-| Verda | `1H100.80S.30V` at $5.508/h or `1A100.22V` at $2.545/h, billed in 10-minute blocks. The `-docker` OS images ship Docker; check the GPU runtime with one command. |
-| Demo question | Does LoRA rank change how well Qwen3-0.6B learns news-topic classification from 4,000 AG News examples? Base vs r=8 vs r=64 on 500 held-out rows. |
+| Verda | `1H100.80S.30V` at $5.508/h, billed in 10-minute blocks, but single H100s were sold out on-demand at 11:32 (spot only). Use OS image `24.04.cuda13.4.docker`: it ships driver 580, Docker and the NVIDIA Container Toolkit. The image names in Verda's CLI docs fail on create. |
+| Demo question | Does LoRA rank change how well Qwen3-0.6B learns news-topic classification from 4,000 AG News examples? Base vs r=8 vs r=64 on 500 held-out rows; 2 min 34 s on the H100. |
 
 ## 1. Image and `docker run`
 
@@ -48,7 +80,7 @@ Compressed sizes, summed from the registry manifests today:
 | `blackwell-1.3.0` | 14.3 GB |
 | `vllm-0.32.0-1.3.0` (not needed) | 9.5 GB |
 
-On disk "either training image is ~30–32 GB" ([agent-docs/infrastructure/docker.md](https://github.com/whitecircle/halo/blob/v1.3.0/agent-docs/infrastructure/docker.md)). Pull time was not measured. Downloading 14.6 GB and extracting about 31 GB is an estimated 5–15 minutes, so the box setup script pulls it, and the 12:30 smoke job confirms it is there.
+The docs say "either training image is ~30–32 GB" ([agent-docs/infrastructure/docker.md](https://github.com/whitecircle/halo/blob/v1.3.0/agent-docs/infrastructure/docker.md)). On the test box, Docker 29.10.1 listed `halo:hopper-1.3.0` at 47.4 GB, and the root disk went from 14 GB used before the pull to 60 GB at the end of the test. The pull took 5 min 23 s (measured), so the box setup script pulls it, never a job.
 
 ### Host requirements
 
@@ -142,14 +174,15 @@ dataloader_num_workers: 2
 Points that decide whether this works:
 
 - **The final adapter exists only if `save_strategy` writes it.** Halo's `run_trainer` (`halo/entrypoints/script.py`) calls `trainer.train()` and never `save_model()`. Setting `save_steps` equal to `max_steps` makes the last step a save step.
-- **`eval_steps` equal to `max_steps`** gives the final eval, and `eval_on_start: true` gives the step-0 eval. PEFT initialises LoRA's B matrix to zero, so step 0 is exactly the base model. That yields base vs tuned held-out loss with no extra tooling. `eval_on_start` is a standard trainer field that Halo already sets itself for MTP runs (`scripts/training/sft.py`, line 515); passing it from YAML has not been run.
-- **`assistant_message_template` must byte-match** what the chat template renders at the start of an assistant turn, or completion-only masking misses the row and the loss stays flat; each miss logs "Could not find response key" ([sft.md](https://github.com/whitecircle/halo/blob/v1.3.0/human-docs/training-methods/sft.md)). Qwen3-0.6B is a hybrid-thinking release: its template renders the final assistant turn as `<|im_start|>assistant\n<think>\n\n</think>\n\nSports`, and the same empty think block opens generation when scoring with `enable_thinking=False`, so training and scoring match. Set `log_decoded_samples: true` on the smoke run to see one rendered row.
+- **`eval_steps` equal to `max_steps`** gives the final eval, and `eval_on_start: true` gives the step-0 eval. PEFT initialises LoRA's B matrix to zero, so step 0 is exactly the base model. That yields base vs tuned held-out loss with no extra tooling. `eval_on_start` is a standard trainer field that Halo already sets itself for MTP runs (`scripts/training/sft.py`, line 515). Set from YAML it worked in the test: both runs logged the same step-0 loss, 5.963, and the final save landed in `checkpoint-80/`.
+- **`assistant_message_template` must byte-match** what the chat template renders at the start of an assistant turn, or completion-only masking misses the row and the loss stays flat; each miss logs "Could not find response key" ([sft.md](https://github.com/whitecircle/halo/blob/v1.3.0/human-docs/training-methods/sft.md)). Qwen3-0.6B is a hybrid-thinking release: its template renders the final assistant turn as `<|im_start|>assistant\n<think>\n\n</think>\n\nSports`, and the same empty think block opens generation when scoring with `enable_thinking=False`, so training and scoring match. In the test, no row logged "Could not find response key" and the length filter dropped 0 of 4,000 rows. `log_decoded_samples: true` writes one rendered row to `<output_dir>/log/train_sample.txt` if you want to see it.
+- **Packing with a batch above 1** logs a warning: Halo merges the packed rows of a batch into one row of up to `batch × max_length` tokens, with documents still isolated and the same throughput. `per_device_train_batch_size: 1` with `max_length: 4096` says the same thing without the warning.
 - **`report_to: none`.** The shipped example sets `report_to: wandb`, which fails without `WANDB_API_KEY` ([quickstart.md](https://github.com/whitecircle/halo/blob/v1.3.0/human-docs/quickstart.md)).
 - LoRA must not target `lm_head` or `embed_tokens` on Qwen3-0.6B, whose two are tied ([agent-docs/optimization/peft.md](https://github.com/whitecircle/halo/blob/v1.3.0/agent-docs/optimization/peft.md#tied-embedding-pairs)). The list above leaves them out.
 
 ### Step count
 
-Measured today with Qwen3-0.6B's tokenizer on 200 rows from `prep_agnews.py`: a rendered row averages 91 tokens, the longest 196, so `max_length: 2048` drops nothing. 3,800 training rows (after the 5% eval split) are about 345K tokens, or about 170 packed 2,048-token blocks. At batch 2 one epoch is about 85 steps, so `max_steps: 80` is one pass over the data. Training time per step on an H100 was not measured.
+Measured today with Qwen3-0.6B's tokenizer on 200 rows from `prep_agnews.py`: a rendered row averages 91 tokens, the longest 196, so `max_length: 2048` drops nothing. 3,800 training rows (after the 5% eval split) are about 345K tokens, or about 170 packed 2,048-token blocks. At batch 2 one epoch is about 85 steps; the test logged step 80 as epoch 0.91, so one epoch is 88 steps. On the H100, 80 steps took 25–30 s at 2.6–3.2 steps/s, with FlashAttention 3 selected automatically and 5.0M trainable parameters (0.84%) at r=8.
 
 ### Smoke flags
 
@@ -298,13 +331,13 @@ if __name__ == "__main__":
     main()
 ```
 
-### What ran and what did not
+### Tested
 
-`prep_agnews.py` ran today on CPU with the image's pinned library versions (transformers 5.24.1, peft 0.22.0) and wrote rows in the format shown above. Rendering those rows through Qwen3-0.6B's chat template produced `…<|im_start|>assistant\n<think>\n\n</think>\n\nWorld<|im_end|>`, which confirms the masking marker and the think-block behaviour described in section 2.
+Both scripts ran in `halo:hopper-1.3.0` on the H100 as printed here. `score.py` loaded the Halo-saved adapters with `PeftModel.from_pretrained` and scored all three models on 500 rows in 22 s. The results are at the top of this page.
 
-`score.py` has **not** run. The CPU smoke test was stopped for low memory on the workstation before it loaded the model. Run it first with `--limit 16` and no adapters at the 12:30 checkpoint.
+Rendering the rows through Qwen3-0.6B's chat template produced `…<|im_start|>assistant\n<think>\n\n</think>\n\nWorld<|im_end|>`, which confirms the masking marker and the think-block behaviour described in section 2.
 
-On this workstation the first download of `Qwen/Qwen3-0.6B` failed on Hugging Face's Xet CDN (`CAS Client Error … error sending request`). If the GPU box hits the same error, add `-e HF_HUB_DISABLE_XET=1` to `docker run`; whether that fixes it was not confirmed here.
+A download of `Qwen/Qwen3-0.6B` on a workstation failed once on Hugging Face's Xet CDN (`CAS Client Error … error sending request`). On the Verda box the default download worked. If it fails there, `-e HF_HUB_DISABLE_XET=1` on `docker run` switches to plain HTTP downloads.
 
 ## 4. Ray and launcher config
 
@@ -327,23 +360,37 @@ Both 80 GB types are listed for FIN-01, FIN-02, FIN-03 and us-southwest-1. An A1
 
 On-demand billing runs in "pre-paid 10-minute increments", and an instance terminated before its billed period ends is refunded the unused part ([create-an-instance](https://docs.verda.com/instances/create-an-instance/)). Spot instances "can be evicted by Verda at any point without warning", so the warm demo box is on-demand.
 
-Live stock needs credentials (the availability endpoint returns 401 without them) and was not checked:
+**Single H100s were sold out on-demand at 11:32.** Live stock from `get_availabilities()` with the team's credentials:
+
+| Market | FIN-01 | FIN-02 | FIN-03 |
+|---|---|---|---|
+| On-demand | `1A100.22V`, `1A100.40S.22V` | `1H200.141S.44V` | `1B200.30V`, `1H200.141S.44V`, `1A100.22V`, `1RTXPRO6000.30V` |
+| Spot | `1H100.80S.30V`, `1A100.22V`, `1A100.40S.22V` | `1H200.141S.44V`, `1RTXPRO6000.30V` | `1B200.30V`, `1H200.141S.44V`, `1A100.22V`, `1RTXPRO6000.30V` |
+
+Multi-GPU types are left out of the table. us-southwest-1 had no single-GPU stock. An on-demand H200 (`1H200.141S.44V`, $7.184/h) is Hopper, so it takes the same `halo:hopper` image; at $0.12 per minute it costs more than the spec's 1 credit (€0.10) per GPU minute. Check stock again before creating the demo box:
 
 ```bash
 verda availability --location FIN-01
 ```
 
 ```python
-verda.instances.is_available("1H100.80S.30V", location_code="FIN-01")
+verda.instances.is_available("1H100.80S.30V", location_code="FIN-01")          # on-demand
+verda.instances.is_available("1H100.80S.30V", is_spot=True, location_code="FIN-01")
 ```
+
+A spot box's OS volume is kept, detached and billable, after an eviction unless the volume says otherwise: pass `os_volume={..., "on_spot_discontinue": "delete_permanently"}` (field from the SDK's `OSVolume`).
 
 ### OS image: Docker and the NVIDIA runtime
 
-Each type's `supported_os` list in the same API response includes Docker images such as `ubuntu-24.04-cuda-13.0-open-docker`, `24.04.cuda13.4.docker` and `26.04.cuda13.4.docker`. Verda's CLI docs use `ubuntu-24.04-cuda-13.0-open-docker` in their example ([CLI instances](https://docs.verda.com/developer-tools/verda-cli/reference/instances/)), and `verda images --type 1H100.80S.30V` lists what a type accepts.
+**Use `24.04.cuda13.4.docker`.** Image ids are the `image_type` values from `GET /v1/images` (`v.images.get()`), as Verda's [Terraform compute page](https://docs.verda.com/developer-tools/infrastructure-as-code/terraform/compute-instances/) says. The live list today has `24.04.cuda13.x.docker` and `26.04.cuda13.x.docker` images ("Ubuntu 24.04 + CUDA 13.4 Open + Docker").
 
-- **Docker:** the SkyPilot integration page describes `ubuntu-24.04-cuda-12.8-open-docker` as "Ubuntu 24.04 with CUDA 12.8 and Docker pre-installed" ([SkyPilot](https://docs.verda.com/developer-tools/integrations/skypilot/)).
-- **NVIDIA Container Toolkit:** no instance page states it outright. Verda's own [model registry tutorial](https://docs.verda.com/serverless-containers/tutorials/guide-model-registry/) runs `docker run --rm --gpus all` on a GPU instance created from a "CUDA 13.1, Docker" image, tested on A100 and B200, which works only with the toolkit present. Confirm on the box with `docker run --rm --gpus all ubuntu nvidia-smi`, or with `uvx whitehalo doctor`.
-- **Driver:** Halo needs R580 or newer. CUDA 13.0 requires a 580-series driver, so pick a CUDA 13.x Docker image and check `nvidia-smi`.
+The older names in the CLI docs and the SDK README, such as `ubuntu-24.04-cuda-13.0-open-docker`, still appear in the instance-types `supported_os` list but are stale: creating an instance with one failed today with `Operating system or volume not found`.
+
+On a spot H100 created from `24.04.cuda13.4.docker` today:
+
+- **Driver:** 580.178.04, which meets Halo's R580 floor.
+- **Docker:** 29.10.1, preinstalled. Verda's API changelog added a `docker` category to `GET /v1/images` on 15 September 2026 ([API changes](https://docs.verda.com/release-notes/verda-api-changes/)), and its tutorials describe these images as having "Docker and Docker Compose preinstalled".
+- **NVIDIA Container Toolkit:** preinstalled and configured. `docker run --rm --gpus all ubuntu:24.04 nvidia-smi -L` listed the H100 on first boot, with nothing installed by hand.
 
 Give the OS volume at least 200 GB: the image is about 31 GB extracted plus its compressed layers during the pull, then the Hugging Face cache and checkpoints.
 
@@ -370,7 +417,7 @@ docker tag public.ecr.aws/whitecircle/halo:hopper-1.3.0 halo:hopper-1.3.0
 assert v.instances.is_available("1H100.80S.30V", location_code="FIN-01")
 inst = v.instances.create(
     instance_type="1H100.80S.30V",
-    image="ubuntu-24.04-cuda-13.0-open-docker",
+    image="24.04.cuda13.4.docker",
     hostname="ph-gpu",
     description="postharmonic GPU box",
     ssh_key_ids=[key.id],
@@ -384,7 +431,7 @@ while inst.status != InstanceStatus.RUNNING:
 print(inst.ip)
 ```
 
-`create()` waits by default until the instance leaves `ordered`, up to 180 s (`wait_for_status`, `max_wait_time`). A startup script runs once, at first boot. The paths above put `/data` on the OS disk; an attached volume would need mounting first.
+`create()` waits by default until the instance leaves `ordered`, up to 180 s (`wait_for_status`, `max_wait_time`). The test box went from order to `running` in 26 s. A startup script runs once, at first boot. The paths above put `/data` on the OS disk; an attached volume would need mounting first.
 
 ### Or with the CLI
 
@@ -394,7 +441,7 @@ verda auth login                      # or export VERDA_CLIENT_ID / VERDA_CLIENT
 verda ssh-key add                     # prompts for a name and the public key
 verda startup-script add              # prompts for a name and the script
 verda vm create --kind gpu --instance-type 1H100.80S.30V --location FIN-01 \
-  --os ubuntu-24.04-cuda-13.0-open-docker --os-volume-size 200 \
+  --os 24.04.cuda13.4.docker --os-volume-size 200 \
   --hostname ph-gpu --wait
 verda ssh ph-gpu
 ```
@@ -416,21 +463,9 @@ Sources: [CLI overview](https://docs.verda.com/developer-tools/verda-cli/), [CLI
 
 It suits the demo for three reasons. The result is a number per condition, so the findings page gets a bar chart. The comparison is the kind the literature map can cite (rank studies in LoRA papers). And either outcome for H2 is a finding: if rank barely matters, the report says so.
 
-### Time budget (estimates)
+The test run answered it: H1 is supported (27.8% to 87.8% and 89.8%), and H2 is not supported at a 2-point threshold, since r=64 gained exactly 2.0 points over r=8 on one seed. The whole experiment took 2 min 34 s on the H100; the step timings are in the results section at the top. The first job on a fresh box also downloads Qwen3-0.6B (1.5 GB); in the test that happened inside the 21 s scoring smoke.
 
-None of these were measured on a GPU. Run the whole sequence once at the 12:30 checkpoint, which also fills the model and dataset caches.
-
-| Step | Estimate |
-|---|---|
-| Data prep | under 30 s |
-| Per LoRA run: container start, imports, model load, tokenize and pack | 1–2 min |
-| Per LoRA run: 80 steps plus two evals on 200 rows | under 1 min |
-| Scoring: base and two adapters on 500 rows | 1–2 min |
-| Total for two runs | about 5–8 min |
-
-The first run on a fresh box also downloads Qwen3-0.6B (1.5 GB).
-
-If the first warm run shows the two-run plan over budget, drop to one condition (r=16) against the base, which keeps H1 and the chart.
+With most of the 10-minute budget unused, the demo can sweep four ranks (for example 1, 4, 16 and 64) or add a second seed, and still finish in about 5 minutes. That estimate scales the measured run times and has not itself been run.
 
 ## Run order on the box
 
@@ -452,10 +487,9 @@ docker run --rm --gpus all -v /data:/data -e HF_HOME=/data/hf -w /workspace halo
   python $E/score.py $E/data/heldout.jsonl r8=$E/out-r8/checkpoint-80 r64=$E/out-r64/checkpoint-80
 ```
 
-## Not verified today
+## Not verified
 
-- Pull time for the 14.6 GB image on a Verda box.
-- Live H100 and A100 stock (needs credentials).
-- Whether the Verda Docker images ship the NVIDIA Container Toolkit; the evidence is indirect (a Verda tutorial running `--gpus all`).
-- A Halo GPU run of this config, including `eval_on_start` from YAML and Qwen3-0.6B on the A100 image.
-- `score.py`, including the transformers 5 `dtype=` argument and loading a Halo-saved adapter with `PeftModel.from_pretrained`.
+- The A100 path (`halo:blackwell` on `1A100.22V`), which Halo marks unvalidated. Only the H100 was tested.
+- An on-demand H100 for the demo box: none was in stock at 11:32, and the test ran on spot.
+- The `whitehalo` launcher; the test used plain `docker run`.
+- More than one seed; the r=8 vs r=64 gap of 2.0 points is a single run each.
