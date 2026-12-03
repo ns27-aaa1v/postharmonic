@@ -11,8 +11,10 @@ cd "${PH_WORK:-/work}" || exit
 # Monitor instead; the Bash timeouts are long enough for a chained prep, train and score job.
 export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
 export BASH_DEFAULT_TIMEOUT_MS=1200000 BASH_MAX_TIMEOUT_MS=1500000
+# settings.json adds the guard hook, which refuses ssh around ph gpu, the web route around
+# ph web, and writes to ph's records or the approved plan.
 claude -p "$(cat BRIEF.md)" --output-format stream-json --verbose \
-  --model "$PH_MODEL" --max-turns "$PH_MAX_TURNS" \
+  --model "$PH_MODEL" --max-turns "$PH_MAX_TURNS" --settings /opt/ph/settings.json \
   --dangerously-skip-permissions --disallowedTools "WebFetch,WebSearch,Monitor,TaskStop" \
   2>> agent.err | ph filter-agent >> agent.jsonl
 code=${PIPESTATUS[0]}

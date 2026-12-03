@@ -8,7 +8,8 @@ src="$(cd "$(dirname "$0")" && pwd)"
 
 id ph >/dev/null 2>&1 || useradd --create-home --shell /bin/bash ph
 mkdir -p /work /opt/ph /home/ph/.ssh
-install -m 755 "$src/ph" "$src/run.sh" /opt/ph/
+install -m 755 "$src/ph" "$src/run.sh" "$src/guard" /opt/ph/
+install -m 644 "$src/settings.json" /opt/ph/
 ln -sf /opt/ph/ph /usr/local/bin/ph
 printf '%s' "$PH_GPU_KEY_B64" | base64 -d > /home/ph/.ssh/gpu
 chmod 700 /home/ph/.ssh
