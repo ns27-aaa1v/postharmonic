@@ -8,6 +8,26 @@
 		reverse_proxy api:8000
 	}
 
+	# Agent VMs authenticate with their run token (PH_TOKEN), checked by the API. The LLM gateway
+	# streams server-sent events, so responses are flushed at once instead of buffered.
+	handle /api/agent/* {
+		reverse_proxy api:8000 {
+			flush_interval -1
+		}
+	}
+
+	# The market is public so buyers can browse, check out and download; downloads need a license key,
+	# checked by the API. The SPA's static assets are public so /market can render; they hold no data.
+	handle /api/market/* {
+		reverse_proxy api:8000
+	}
+	@public_web path /market /market/* /listings/* /assets/* /favicon.ico
+	handle @public_web {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+	}
+
 	handle {
 		basic_auth {
 			{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}

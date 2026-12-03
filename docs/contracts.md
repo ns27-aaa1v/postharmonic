@@ -56,7 +56,7 @@ One `.env` per environment, read by the API. Infra owns the values; nobody commi
 | Public URL | `https://<ip-with-dashes>.sslip.io`, for example `https://203-0-113-7.sslip.io`. There is no domain: sslip.io resolves the name to the IP inside it, and Caddy gets a Let's Encrypt certificate for it. If the host's IP changes, `PUBLIC_BASE_URL` and the CREEM and Keenable webhook URLs change with it. |
 | Provisioning | The infra lane's choice (Pulumi with Docker, or a script). The unit it deploys is `infra/compose.yaml`. |
 | Services | `db` (postgres:16), `api` (uvicorn, one worker, port 8000 inside the network), `caddy` (80, 443) |
-| Routes | `/api/webhooks/*` → api with no auth; `/api/*` → api behind basic auth; everything else → the web build in `/srv/web` behind basic auth, falling back to `index.html` |
+| Routes | `/api/webhooks/*` → api with no auth; `/api/agent/*` → api with no basic auth (the API checks the run token; responses are flushed at once for the LLM gateway's SSE); `/api/market/*` and the web paths `/market`, `/market/*`, `/listings/*`, `/assets/*`, `/favicon.ico` → public (downloads need a license key); `/api/*` → api behind basic auth; everything else → the web build in `/srv/web` behind basic auth, falling back to `index.html` |
 | Health | `GET /api/health` → `{"status": "ok"}` |
 | Deploy the API | `docker compose up -d --build api` |
 | Deploy the web | `pnpm build` locally, then `rsync -a --delete dist/ <host>:/srv/web/` |
