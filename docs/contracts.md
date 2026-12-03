@@ -87,8 +87,11 @@ Reached only as `ph@<GPU_HOST>`, whose `authorized_keys` line is `command="/opt/
 | User | `ph`, non-root, home `/home/ph`; Claude Code refuses to skip permission prompts as root |
 | Paths | `/work` owned by `ph`; `/opt/ph/ph` and `/opt/ph/run.sh`; `/usr/local/bin/ph` → `/opt/ph/ph` |
 | Keys | `/home/ph/.ssh/gpu` (mode 600), and `known_hosts` holding the GPU box's host key |
-| Tools on PATH for `ph` | `claude`, `python3`, `ssh`, `tar` |
-| Saved as | the Boat snapshot named in `BOAT_BASE_SNAPSHOT` |
+| Tools on PATH for `ph` | `claude`, `pi`, `python3`, `ssh`, `tar`, `godot`, `ffmpeg`, `uv`, `node` |
+| Research toolchain | `infra/sandbox/research-tools.sh`: `/opt/ph/venv` (first on PATH) with MuJoCo, Gymnasium[mujoco], dm_control, CPU torch, numpy, scipy, pandas, scikit-learn, matplotlib, h5py, imageio[ffmpeg], jupyterlab; Godot 4.7.2 headless at `/opt/godot/godot`; pi 1.7.0 |
+| Rendering | No GPU: `MUJOCO_GL=osmesa`, `PYOPENGL_PLATFORM=osmesa` in `/etc/environment` and `/etc/profile.d/ph-research.sh`; Godot runs `--headless`; `xvfb-run` for anything that needs a display |
+| Ready means | `infra/sandbox/smoke.py` passes as `ph` (MuJoCo render, Hopper rollout video, dm_control, torch, Godot script, harnesses) |
+| Saved as | the Boat snapshot named in `BOAT_BASE_SNAPSHOT`: `bootstrap.sh`, then `research-tools.sh` |
 
 The API sets these variables when it starts `run.sh`: `PH_RUN_ID`, `PH_WORK=/work`, `PH_GPU_HOST`, `PH_GPU_KEY=/home/ph/.ssh/gpu`, `PH_GPU_BUDGET_S`, `PH_MODEL`, `PH_MAX_TURNS`, `ANTHROPIC_API_KEY`. It uploads `/work/plan.json`, `/work/sources.json`, `/work/BRIEF.md` and `/work/templates/` before the start.
 

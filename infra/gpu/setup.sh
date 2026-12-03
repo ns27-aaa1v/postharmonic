@@ -27,9 +27,11 @@ from datasets import load_dataset
 from huggingface_hub import snapshot_download
 snapshot_download("Qwen/Qwen3-0.6B")
 load_dataset("fancyzhx/ag_news")'
-# The `arch` template's corpus: 300k TinyStories, GPT-2 tokens as uint16 (a few minutes, once).
-docker run --rm -v /data:/data -v "$here/prep_tinystories.py:/prep.py:ro" -e HF_HOME=/data/hf \
-  -e HF_DATASETS_CACHE=/data/hf/datasets "$IMAGE" python /prep.py /data/cache/tinystories 300000
+# Demo data, opt-in: the `arch` template's corpus, 300k TinyStories as GPT-2 tokens (a few minutes, once).
+if [ "${PH_PREP_TINYSTORIES:-0}" = 1 ]; then
+  docker run --rm -v /data:/data -v "$here/prep_tinystories.py:/prep.py:ro" -e HF_HOME=/data/hf \
+    -e HF_DATASETS_CACHE=/data/hf/datasets "$IMAGE" python /prep.py /data/cache/tinystories 300000
+fi
 
 id ph >/dev/null 2>&1 || useradd -m -s /bin/bash ph
 # useradd leaves the password as "!", which sshd treats as a locked account and refuses even with a valid key
