@@ -59,6 +59,8 @@ def _model(name: str) -> OpenAIChatModel:
 
 
 _LOW = {"openai_reasoning_effort": "low", "max_tokens": 4000, "timeout": 90}
+# Reasoning tokens count against max_tokens: a ranks-by-seeds question spent all 4,000 thinking.
+_PLAN = {**_LOW, "max_tokens": 16000, "timeout": 180}
 
 PLANNER_RULES = """You plan ML experiments that run on one H100 in at most 10 GPU-minutes in total.
 Every experiment is a LoRA SFT run of Qwen/Qwen3-0.6B (Halo trainer), scored against the base model
@@ -88,13 +90,13 @@ async def make_plan(question: str, sources: list[Source]) -> PlanDraft:
         for s in sources
     )
     prompt = f"Question: {question}\n\nSources:\n{context}"
-    draft = (await agent.run(prompt, model_settings=_LOW)).output
+    draft = (await agent.run(prompt, model_settings=_PLAN)).output
     problems = check_draft(draft, {s.id for s in sources})
     if problems:
         retry = f"{prompt}\n\nYour previous plan had these problems; fix them:\n" + "\n".join(
             problems
         )
-        draft = (await agent.run(retry, model_settings=_LOW)).output
+        draft = (await agent.run(retry, model_settings=_PLAN)).output
         if check_draft(draft, {s.id for s in sources}):
             raise ValueError("plan cites sources that are not in the map")
     return draft
