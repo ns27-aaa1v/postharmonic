@@ -94,3 +94,30 @@ Why it matters for us: the capacity exists and is free or subsidised for our use
 
 - "133,000 frontier AI researchers in Europe" (circulates from the same Dealroom report): the wording in coverage conflicts; the public pages only give the 325,000 figure.
 - "10.9 million EU data professionals in 2025": a Commission projection not found on the current Commission pages.
+
+## 8. The headline stats for the pitch (team decision: extrapolate, labelled as our estimate)
+
+The team chose to apply the 5-in-10 share from Interface's Polish AI ecosystem interviews to European AI professionals. The inputs are sourced; the products of the multiplication are **our estimates** and should be called that on the slide.
+
+### Inputs
+
+| Input | Figure | Source |
+|---|---|---|
+| AI professionals in Europe | ~325,000 (2026) | Prosus and Dealroom, *State of AI in Europe*, 16 Mar 2026: "Europe has roughly 325,000 AI professionals" https://www.prosus.com/news-insights/2026/europe-is-ais-invisible-giant |
+| Growth of the AI talent pool | +130% since 2016 globally (about 11% a year); UK +150% (about 12% a year) | OECD.AI analysis of LinkedIn data, share of members who are AI engineering talent, 2016-2024 https://oecd.ai/en/wonk/ai-workforce-what-linkedin-data-reveals-about-ai-talent-trends-in-oecd-ai-live-data |
+| Recent growth in Germany | AI researchers and engineers up 65% in 2025, to over 17,000 | Interface, *Talent in, Talent out*, 29 Apr 2026 https://www.interface-eu.org/publications/talent-in-talent-out |
+| Money going into AI | $252.3 billion corporate AI investment in 2024; private investment up 44.5% in one year (global) | Stanford HAI, *AI Index 2025* https://hai.stanford.edu/ai-index/2025-ai-index-report/economy |
+| Share facing the bottleneck | 5 in 10 name bureaucracy in getting public compute in time; 5 in 10 prefer managed environments over raw machines; 7 in 10 name compute cost | Interface, Poland AI Factory study, 1 Jul 2026 (10 interviews) https://www.interface-eu.org/publications/public-compute-applied-ai-startups |
+| Time lost to setup | 24% of developers spend 11-20 hours a month configuring or setting up ML; 34% spend 0-10 | Civo survey of about 500 developers, late 2023, as reported by TechRadar https://techradar.com/pro/machine-learning-projects-are-too-time-consuming-according-to-developers |
+
+### Our estimates (show the working on the slide or in the speaker notes)
+
+- **People in Europe facing the bottleneck today:** 325,000 × 50% ≈ **162,500 AI professionals.**
+- **Hours lost to setup:** 162,500 people × 10-20 hours a month ≈ **1.6-3.3 million hours a month, or about 20-39 million hours a year.** A conservative 5 hours a month still gives about 0.8 million hours a month (about 10 million a year).
+- **Growing:** at the ~11% yearly growth of the AI talent pool, Europe reaches about 400,000 AI professionals by 2028 and about 490,000 by 2030, so the people facing the bottleneck grow to about 200,000 (2028) and 250,000 (2030).
+
+### The line
+
+> AI investment grew 44.5% in a single year, and Europe's AI workforce, now about 325,000 people, has been growing about 11% a year. Half of them say the barrier is getting compute in a usable, managed form, and setup eats 10 to 20 hours a month. That's roughly 160,000 people and up to 39 million hours a year spent setting up instead of building. postharmonic gives those hours back.
+
+Caveats to keep in the speaker notes: the 50% comes from 10 interviews in Poland; the growth and investment rates are global or UK, not EU-only; the hours come from a developer survey, not a researcher survey.
