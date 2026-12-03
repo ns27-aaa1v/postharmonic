@@ -30,6 +30,12 @@ class PlanDraft(BaseModel):
         unknown = {e.measures for e in self.experiments} - set(METRICS)
         if unknown:
             raise ValueError(f"experiments may measure only {', '.join(METRICS)}, not {unknown}")
+        # Every experiment is scored on the GPU, so even one that only scores the base model
+        # needs GPU time; the budget is derived from these estimates.
+        if any(e.est_gpu_minutes < 1 for e in self.experiments):
+            raise ValueError(
+                "every experiment needs at least 1 GPU minute: scoring runs on the GPU"
+            )
         if sum(e.est_gpu_minutes for e in self.experiments) > MAX_PLAN_GPU_MINUTES:
             raise ValueError(f"experiments may total at most {MAX_PLAN_GPU_MINUTES} GPU minutes")
         return self
