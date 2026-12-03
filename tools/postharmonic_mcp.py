@@ -13,11 +13,12 @@ basic auth). Add it to Claude Code with:
 """
 
 import asyncio
+import functools
 import os
 import time
 
 import httpx
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 
 # The SDK hides any other exception's message behind "Error executing tool".
 from mcp.server.mcpserver.exceptions import ToolError
@@ -33,6 +34,25 @@ server = MCPServer(
 )
 
 
+def tool(fn):
+    """server.tool(), with every unexpected exception turned into a ToolError that says what."""
+
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await fn(*args, **kwargs)
+        except ToolError:
+            raise
+        except Exception as e:
+            raise ToolError(f"{type(e).__name__}: {e}") from e
+
+    return server.tool()(wrapper)
+
+
+def _v(value, unit: str = "") -> str:
+    return "—" if value is None else f"{value}{unit}"
+
+
 def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
         base_url=os.environ["POSTHARMONIC_URL"].rstrip("/") + "/api",
@@ -45,16 +65,28 @@ async def _request(
     method: str, path: str, ok: tuple[int, ...] = (), timeout: float = 60, **kw
 ) -> httpx.Response:
     """Retries through a deploy's restart (Caddy answers 502 for ~10 s); otherwise raises with
-    the status and body, so the tool error says what went wrong."""
+    the status and body, so the tool error says what went wrong.
+
+    A POST is retried only when it cannot have reached the API (a refused connection, a 502 or
+    503 from Caddy): after a read timeout or a 504 it may have created a project already.
+    """
+    idempotent = method == "GET"
+    retry_errors = httpx.TransportError if idempotent else httpx.ConnectError
+    retry_codes = (502, 503, 504) if idempotent else (502, 503)
     async with _client() as c:
         for attempt in range(5):
             try:
                 r = await c.request(method, path, timeout=timeout, **kw)
-            except httpx.TransportError as e:
+            except retry_errors as e:
                 if attempt == 4:
                     raise ToolError(f"{method} {path}: cannot reach postharmonic ({e})") from e
+            except httpx.TransportError as e:
+                raise ToolError(
+                    f"{method} {path}: no answer ({type(e).__name__}); it may have been applied, "
+                    "so check list_projects or get_project before trying again"
+                ) from e
             else:
-                if r.status_code not in (502, 503, 504) or attempt == 4:
+                if r.status_code not in retry_codes or attempt == 4:
                     break
             await asyncio.sleep(3)
     if r.is_error and r.status_code not in ok:
@@ -92,17 +124,19 @@ def _project_md(p: dict) -> str:
         lim = plan.get("limits") or {}
         out.append(
             f"Price: about {plan['est_credits']} credits, {plan['reserve_credits']} held at "
-            f"approval; GPU budget {lim.get('gpu_budget_seconds')} s."
+            f"approval; GPU budget {_v(lim.get('gpu_budget_seconds'), ' s')}."
         )
     run = p.get("run")
     if run:
         out.append(
             f"\n## Run\n{run['status']}{' (stalled)' if run.get('stalled') else ''}: "
             f"{run['gpu_seconds']:.0f} of {run['gpu_budget_seconds']} GPU-s, "
-            f"{run['credits_reserved']} credits held, charged {run.get('credits_charged')}"
+            f"{run['credits_reserved']} credits held, charged {_v(run.get('credits_charged'))}"
         )
         for x in run.get("experiments", []):
-            ms = ", ".join(f"{m['name']} {m['value']} vs {m.get('baseline')}" for m in x["metrics"])
+            ms = ", ".join(
+                f"{m['name']} {m['value']} vs {_v(m.get('baseline'))}" for m in x["metrics"]
+            )
             out.append(f"- {x['id']}: {x['status']}, {x['gpu_seconds']:.0f} GPU-s. {ms}")
     f = p.get("findings")
     if f:
@@ -123,7 +157,7 @@ def _event_line(e: dict) -> str:
     return f"{e['seq']:>5} {e['source']:<5} {e['type']:<10} {m[:300]}"
 
 
-@server.tool()
+@tool
 async def list_projects() -> str:
     """List research projects, newest first, with their status."""
     rows = await _get("/projects")
@@ -132,82 +166,114 @@ async def list_projects() -> str:
     )
 
 
-@server.tool()
-async def research(question: str, wait_for_plan: bool = True) -> str:
+@tool
+async def research(question: str, ctx: Context, wait_for_plan: bool = True) -> str:
     """Start a research project: postharmonic searches and reads papers, then writes a priced plan.
 
-    With wait_for_plan (default) this waits up to about 3 minutes for the map and plan.
+    With wait_for_plan (default) this waits up to 3 minutes for the map and plan, sending
+    progress; if it is still going after that, call get_project with the returned id.
     """
     p = (await _request("POST", "/projects", json={"question": question})).json()
-    deadline = time.monotonic() + 180
-    while wait_for_plan and p["status"] in ("mapping", "planning") and time.monotonic() < deadline:
+    start = time.monotonic()
+    while (
+        wait_for_plan and p["status"] in ("mapping", "planning") and time.monotonic() - start < 180
+    ):
+        await ctx.report_progress(time.monotonic() - start, 180, f"{p['status']} {p['id']}")
         await asyncio.sleep(4)
         p = await _get(f"/projects/{p['id']}")
     return _project_md(p)
 
 
-@server.tool()
+@tool
 async def get_project(project_id: str) -> str:
     """A project's sources, plan, run state, verdicts and watch hits."""
     return _project_md(await _get(f"/projects/{project_id}"))
 
 
-@server.tool()
+@tool
 async def approve(project_id: str) -> str:
     """Approve a planned project's plan: holds its credits and starts the run. Spends credits."""
     r = await _request("POST", f"/projects/{project_id}/approve", ok=(402,))
     if r.status_code == 402:
         s = r.json()
+        site = os.environ["POSTHARMONIC_URL"].rstrip("/")
         return (
             f"Not enough credits: {s['required']} needed, {s['available']} available "
-            f"(short {s['shortfall']}). Suggested pack: {s['suggested_pack']}."
+            f"(short {s['shortfall']}). Suggested pack: {s['suggested_pack']}. Credits are "
+            f"bought by a person at {site}/credits; ask the user to buy a pack there, and do "
+            "not call approve again until they say they have."
         )
     return _project_md(r.json())
 
 
-@server.tool()
-async def run_events(project_id: str, after: int = 0, include_agent: bool = True) -> str:
-    """The run's event log after a cursor: jobs, metrics, heartbeats and the agent's messages.
+@tool
+async def run_events(
+    project_id: str, after: int = 0, include_agent: bool = True, include_heartbeats: bool = False
+) -> str:
+    """The run's event log after a cursor: jobs, metrics, web calls and the agent's messages.
 
-    Returns lines and the cursor to pass as `after` next time.
+    Returns at most 150 lines and the cursor to pass as `after` next time.
     """
-    events = await _get(f"/projects/{project_id}/events", after=after)
-    if not include_agent:
-        events = [e for e in events if e["source"] == "run"]
-    if not events:
-        return f"No new events after {after}."
-    return "\n".join(_event_line(e) for e in events) + f"\n\nnext cursor: {events[-1]['seq']}"
+    page = await _get(f"/projects/{project_id}/events", after=after)
+    shown = [
+        e
+        for e in page[:150]
+        if (include_agent or e["source"] != "agent")
+        and (include_heartbeats or e["type"] != "heartbeat")
+    ]
+    cursor = page[:150][-1]["seq"] if page else after
+    more = " More events follow: call again with this cursor." if len(page) > 150 else ""
+    if not shown:
+        return f"No new events to show after {after}. next cursor: {cursor}.{more}"
+    return "\n".join(_event_line(e) for e in shown) + f"\n\nnext cursor: {cursor}.{more}"
 
 
-@server.tool()
-async def wait_for_run(project_id: str, after: int = 0, max_wait_s: int = 300) -> str:
-    """Follow a run until it ends or max_wait_s passes (at most 540), returning what happened.
+@tool
+async def wait_for_run(project_id: str, ctx: Context, after: int = 0, max_wait_s: int = 120) -> str:
+    """Follow a running project until its run ends or max_wait_s passes (at most 540).
 
-    Reports jobs, metrics, errors and the agent's messages, not heartbeats.
+    Reports jobs, metrics, errors, web calls and the agent's messages, not heartbeats or tool
+    calls, and sends progress while it waits. Call again with the returned cursor to go on.
     """
-    deadline = time.monotonic() + min(max(max_wait_s, 10), 540)
-    lines: list[str] = []
+    p = await _get(f"/projects/{project_id}")
+    waiting_for = {
+        "mapping": "its map; call get_project in a minute",
+        "planning": "its plan; call get_project in a minute",
+        "planned": "approval; show the user the plan and price, then call approve",
+    }
+    if p["status"] in waiting_for:
+        return f"No run yet: project {project_id} is {p['status']}, waiting for {waiting_for[p['status']]}."
+    limit = min(max(max_wait_s, 10), 540)
+    start = time.monotonic()
+    key: list[str] = []  # errors, metrics, deviations and the end: always kept
+    other: list[str] = []
     while True:
-        events = await _get(f"/projects/{project_id}/events", after=after)
-        for e in events:
+        for e in await _get(f"/projects/{project_id}/events", after=after):
             after = e["seq"]
-            if e["type"] != "heartbeat" and not (e["source"] == "agent" and e["type"] == "tool"):
-                lines.append(_event_line(e))
+            if e["type"] == "heartbeat" or (e["source"] == "agent" and e["type"] == "tool"):
+                continue
+            important = e["type"] in ("error", "metric", "deviation", "finished", "done")
+            (key if important else other).append(_event_line(e))
         p = await _get(f"/projects/{project_id}")
         ended = p["status"] in ("done", "failed")
-        if ended or time.monotonic() > deadline:
+        if ended or time.monotonic() - start > limit:
             break
+        await ctx.report_progress(time.monotonic() - start, limit, f"run {p['status']}")
         await asyncio.sleep(10)
     run = p.get("run") or {}
     head = (
-        f"Project {p['status']}; run {run.get('status')}, {run.get('gpu_seconds', 0):.0f} GPU-s, "
-        f"charged {run.get('credits_charged')}."
+        f"Project {p['status']}; run {_v(run.get('status'))}, {run.get('gpu_seconds', 0):.0f} "
+        f"GPU-s, charged {_v(run.get('credits_charged'))}."
         + ("" if ended else f" Still going: call again with after={after}.")
     )
-    return head + "\n\n" + ("\n".join(lines[-80:]) or "No new events.") + f"\n\ncursor: {after}"
+    dropped = max(0, len(other) - 60)
+    note = f"\n({dropped} earlier messages omitted; run_events shows them.)" if dropped else ""
+    lines = sorted(key + other[dropped:], key=lambda ln: int(ln.split()[0]))
+    body = "\n".join(lines) or "No new events."
+    return f"{head}{note}\n\n{body}\n\ncursor: {after}"
 
 
-@server.tool()
+@tool
 async def findings(project_id: str) -> str:
     """A finished run's report, verdicts, and the provenance of every metric."""
     p = await _get(f"/projects/{project_id}")
@@ -229,7 +295,7 @@ async def findings(project_id: str) -> str:
     return "\n".join(out)
 
 
-@server.tool()
+@tool
 async def credits() -> str:
     """Credit balance, holds, and the packs on sale."""
     c = await _get("/credits")
@@ -239,14 +305,14 @@ async def credits() -> str:
     return f"Balance {c['balance']}, held {c['held']}, available {c['available']}. Packs: {packs}."
 
 
-@server.tool()
+@tool
 async def check_watch(project_id: str) -> str:
     """Check a finished project's watch for new papers on its topic now."""
     r = await _request("POST", f"/projects/{project_id}/watch/check", timeout=90)
     return _project_md(r.json())
 
 
-@server.tool()
+@tool
 async def follow_up(hit_id: str) -> str:
     """Start a follow-up project from a watch hit (maps and plans it; approve separately)."""
     r = await _request("POST", f"/watch-hits/{hit_id}/follow-up")
