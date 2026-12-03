@@ -45,6 +45,13 @@ def test_gpu_minutes_capped_at_ten():
         PlanDraft.model_validate(bad)
 
 
+def test_every_experiment_estimates_at_least_one_gpu_minute():
+    # Scoring alone runs on the GPU; a 0 estimate once left a three-experiment run 60 s of GPU.
+    bad = {**DRAFT, "experiments": [{**DRAFT["experiments"][0], "est_gpu_minutes": 0}]}
+    with pytest.raises(ValidationError, match="at least 1 GPU minute"):
+        PlanDraft.model_validate(bad)
+
+
 def test_draft_may_cite_only_sources_in_the_map():
     draft = PlanDraft.model_validate(
         {**DRAFT, "hypotheses": [{"id": "H1", "text": "see [S2] and [S9]"}]}

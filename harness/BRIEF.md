@@ -48,6 +48,8 @@ Data prep, training and scoring all need the GPU box's Halo image, so they run a
 
 In `config.yaml`, change other training settings only if the plan calls for it, and leave its `./` paths as they are. `experiment.sh` gives Halo copies with absolute paths, because Halo does not resolve `./` from the experiment directory.
 
+`config.yaml` trains `max_steps: 80` at batch size 2. Halo packs the 3,800 training rows into 176 sequences, so one epoch is 88 steps and 80 steps is 0.91 epochs, about 30 seconds per adapter. The job log prints `Num update steps per epoch` and the `epoch` reached; take the numbers from there. If the plan names a step count or a number of epochs, set `max_steps` to match. The last checkpoint is then `checkpoint-<max_steps>`. If the GPU budget cannot cover it, train fewer steps and state the planned and actual steps and epochs in the limitations of `report.md`, not in passing.
+
 A rank sweep against the base model (with the AG News templates, about 90 seconds of GPU time per rank on the H100):
 
 ```bash
