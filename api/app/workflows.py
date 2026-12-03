@@ -217,6 +217,7 @@ async def launch_step(run_id: str) -> str:
         project = s.get(ProjectRow, run.project_id)
         bundle = _bundle(project, st.gpu_ssh_private_key.get_secret_value())
         budget = run.gpu_budget_seconds
+        web_token = run.web_token or ""
     code, _ = await boat.exec(sid, "test -e /work/agent.jsonl", timeout=10)
     if code == 0:
         return sid  # already started by an earlier attempt
@@ -244,6 +245,8 @@ async def launch_step(run_id: str) -> str:
             "PH_MODEL": st.agent_model,
             "PH_MAX_TURNS": str(st.agent_max_turns),
             "ANTHROPIC_API_KEY": st.anthropic_api_key.get_secret_value(),
+            "PH_API_URL": st.public_base_url,
+            "PH_RUN_TOKEN": web_token,
         },
     )
     with Session(get_engine()) as s:
@@ -338,6 +341,13 @@ async def finish_step(run_id: str, stop_reason: str | None) -> None:
     with Session(get_engine()) as s:
         run = _run(s, run_id)
         sid, project_id = run.sandbox_id, run.project_id
+        recorded = list(
+            s.scalars(
+                select(EventRow.payload)
+                .where(EventRow.run_id == run_id, EventRow.source == "run")
+                .order_by(EventRow.id)
+            )
+        )
     findings, failure = None, None
     try:
         raw_results = await _read_all(sid, "/work/results.json")
@@ -345,7 +355,7 @@ async def finish_step(run_id: str, stop_reason: str | None) -> None:
         jobs = runlog.parse(
             runlog.split_complete_lines(await _read_all(sid, "/work/jobs.jsonl"))[0]
         )
-        findings = runlog.findings_from(json.loads(raw_results), report, jobs)
+        findings = runlog.findings_from(json.loads(raw_results), report, jobs, recorded)
     except (ValueError, KeyError) as e:
         failure = {
             "stage": "run",

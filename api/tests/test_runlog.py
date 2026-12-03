@@ -44,3 +44,31 @@ def test_fold_keeps_metric_id_and_job_id():
         ]
     )
     assert (e1.metrics[0].id, e1.metrics[0].job_id) == ("E1:em", "j1")
+
+
+def test_gpu_time_sums_every_job_and_reads_heartbeats_as_run_totals():
+    # ph's heartbeat carries the run's cumulative GPU seconds, not the experiment's.
+    events = [
+        {"type": "experiment", "experiment_id": "E1", "status": "running", "job_id": "J1"},
+        {
+            "type": "experiment",
+            "experiment_id": "E1",
+            "status": "failed",
+            "job_id": "J1",
+            "gpu_seconds": 20,
+        },
+        {"type": "experiment", "experiment_id": "E1", "status": "running", "job_id": "J2"},
+        {"type": "heartbeat", "experiment_id": "E1", "job_id": "J2", "gpu_seconds": 50},
+        {
+            "type": "experiment",
+            "experiment_id": "E1",
+            "status": "done",
+            "job_id": "J2",
+            "gpu_seconds": 95.5,
+        },
+        {"type": "experiment", "experiment_id": "E2", "status": "running", "job_id": "J3"},
+        {"type": "heartbeat", "experiment_id": "E2", "job_id": "J3", "gpu_seconds": 145.5},
+    ]
+    e1, e2 = fold(events)
+    assert (e1.gpu_seconds, e2.gpu_seconds) == (115.5, 30.0)
+    assert e1.status == "done" and e2.status == "running"

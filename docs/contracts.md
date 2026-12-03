@@ -56,7 +56,7 @@ One `.env` per environment, read by the API. Infra owns the values; nobody commi
 | Public URL | `https://<ip-with-dashes>.sslip.io`, for example `https://203-0-113-7.sslip.io`. There is no domain: sslip.io resolves the name to the IP inside it, and Caddy gets a Let's Encrypt certificate for it. If the host's IP changes, `PUBLIC_BASE_URL` and the CREEM and Keenable webhook URLs change with it. |
 | Provisioning | The infra lane's choice (Pulumi with Docker, or a script). The unit it deploys is `infra/compose.yaml`. |
 | Services | `db` (postgres:16), `api` (uvicorn, one worker, port 8000 inside the network), `caddy` (80, 443) |
-| Routes | `/api/webhooks/*` → api with no auth; `/api/agent/*` → api with no basic auth (the API checks the run token; responses are flushed at once for the LLM gateway's SSE); `/api/market/*` and the web paths `/market`, `/market/*`, `/listings/*`, `/assets/*`, `/favicon.ico` → public (downloads need a license key); `/api/*` → api behind basic auth; everything else → the web build in `/srv/web` behind basic auth, falling back to `index.html` |
+| Routes | `/api/webhooks/*` → api with no auth; `/api/runs/*` → api with no basic auth (`ph web`; the per-run bearer token is the credential, contracts 4.5); `/api/agent/*` → api with no basic auth (the API checks the run token; responses are flushed at once for the LLM gateway's SSE); `/api/market/*` and the web paths `/market`, `/market/*`, `/listings/*`, `/assets/*`, `/favicon.ico` → public (downloads need a license key); `/api/*` → api behind basic auth; everything else → the web build in `/srv/web` behind basic auth, falling back to `index.html` |
 | Health | `GET /api/health` → `{"status": "ok"}` |
 | Deploy the API | `docker compose up -d --build api` |
 | Deploy the web | `pnpm build` locally, then `rsync -a --delete dist/ <host>:/srv/web/` |
@@ -200,6 +200,36 @@ Two citation forms, in `report.md` and in `results.json` evidence:
                  "evidence": "Exact match rose from 0.412 to 0.862 [E1:exact_match], in line with [S2]."}],
  "next_directions": ["Test r=16 against r=64 with three seeds each."]}
 ```
+
+### 4.5 Web access from the VM: `ph web`
+
+The agent has no WebFetch or WebSearch. It reaches the web only through `ph web`, which goes through the API. The Keenable key never enters the VM, and every call is a job in `jobs.jsonl`.
+
+| Command | Writes | Prints |
+|---|---|---|
+| `ph web search QUERY [--as-of DATE] [--n N]` | `/work/web/W<k>.json`: the response below | one line per result: title, URL, published and acquired dates |
+| `ph web fetch URL [--as-of DATE]` | `/work/web/W<k>.md`: the page text | the path, character count, acquired date and status |
+
+`DATE` is `YYYY-MM-DD` or RFC 3339. With `--as-of`, Keenable's Time Machine answers with the web as it was at that date: search returns pages acquired before it, and fetch returns the snapshot of the page at it. Without it, search and fetch are the live ones. `--n` is 1 to 10, default 8.
+
+Each call is recorded as a job with `kind: "web"`, `command` the full `ph web ...` line, no inputs, the written file as its one output with its sha256, `gpu_seconds: 0` and `exit_code` 0, or 1 on an error. A dataset the agent builds from these files with `ph run` lists them as inputs, so its rows trace to dated snapshots. Web results are not sources: they are not cited as `[S#]`, and numbers still come only from `ph metric`.
+
+Transport. `ph` reads `PH_API_URL` and `PH_RUN_TOKEN` from the environment, which the API sets at launch:
+
+```
+POST {PH_API_URL}/api/runs/{PH_RUN_ID}/web/search   {"query": "...", "as_of": "2025-06-01T00:00:00Z" | null, "max_results": 8}
+  200 {"as_of": ... | null, "results": [{"title", "url", "snippet", "published_at", "acquired_at"}]}
+POST {PH_API_URL}/api/runs/{PH_RUN_ID}/web/fetch    {"url": "...", "as_of": ... | null}
+  200 {"url", "status": "ok" | "not_captured" | "no_content" | "failed", "title", "acquired_at", "published_at",
+       "content", "truncated", "total_chars"}
+Authorization: Bearer {PH_RUN_TOKEN}
+  401  bad token, or the run is no longer running
+  429  the run has made 30 web calls
+  422  as_of in the future, or a malformed body
+  502  Keenable failed; {"detail": "<Keenable's message>"}
+```
+
+Content is capped at 200,000 characters. The route sits outside basic auth in Caddy and is protected by the run token alone.
 
 ## 5. Agent behaviour and limits
 

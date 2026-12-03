@@ -8,6 +8,11 @@
 		reverse_proxy api:8000
 	}
 
+	# ph web from the run VMs; a per-run bearer token, checked by the API, is the credential.
+	handle /api/runs/* {
+		reverse_proxy api:8000
+	}
+
 	# Agent VMs authenticate with their run token (PH_TOKEN), checked by the API. The LLM gateway
 	# streams server-sent events, so responses are flushed at once instead of buffered.
 	handle /api/agent/* {
