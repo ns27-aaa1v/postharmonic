@@ -18,7 +18,9 @@ VIDEO = bytes(range(256)) * 3  # 768 bytes, several chunks at the test chunk siz
 FILES = {"exp/E1/out/angle_only.mp4": VIDEO, "exp/E2/out/full_state.mp4": b"\x00mp4"}
 
 
-def _job(job_id: str, exp: str, path: str, data: bytes) -> Job:
+def _job(job_id: str, exp: str, path: str, data: bytes) -> dict:
+    # finish_step hands over runlog.parse's dicts, not Job models: the first sim run's videos
+    # were lost to "'dict' object has no attribute 'outputs'".
     return Job.model_validate(
         {
             "job_id": job_id,
@@ -35,7 +37,7 @@ def _job(job_id: str, exp: str, path: str, data: bytes) -> Job:
                 {"path": path, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
             ],
         }
-    )
+    ).model_dump(mode="json")
 
 
 @pytest.fixture
@@ -52,7 +54,11 @@ def vm(monkeypatch):
 
 
 def test_collect_copies_each_video_and_names_the_job_that_wrote_it(vm):
-    jobs = [_job("J4", "E1", "exp/E1/out/angle_only.mp4", VIDEO)]
+    # A later job of the same experiment lists every file in out/, its predecessor's video too.
+    jobs = [
+        _job("J4", "E1", "out/angle_only.mp4", VIDEO),
+        _job("J5", "E1", "out/angle_only.mp4", VIDEO),
+    ]
     videos = asyncio.run(media.collect("sid", jobs))
     by_name = {v.name: v for v in videos}
     assert by_name["angle_only.mp4"].content == VIDEO
