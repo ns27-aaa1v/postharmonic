@@ -55,6 +55,14 @@ uvx pytest harness infra/gpu
 
 `SERVE_FIXTURES=true` serves the web contract from fixtures with no keys at all. Deploying the CPU host is in [infra/README.md](infra/README.md), and the GPU box in [infra/gpu/README.md](infra/gpu/README.md). The contracts between the web app, the API, the VM and the GPU box are in [docs/contracts.md](docs/contracts.md), and the design is in [docs/superpowers/specs/2026-12-03-postharmonic-design.md](docs/superpowers/specs/2026-12-03-postharmonic-design.md).
 
+## Where it is going
+
+The design is moving from one agent post-training an existing model to parallel research tracks that build models from the ground up: several agent sandboxes that coordinate on a board, search the web through Keenable, implement the architecture a paper proposes from the transformer block up or simulate physics in MuJoCo, and train on a GPU pool shared in quarter-GPU slices. Every agent resource is paid through CREEM credits, and the models and datasets runs produce can be sold through CREEM. The research agent is agent-agnostic: the platform's Verda models or the user's own Claude or OpenAI-compatible key. See the design for the full system and what is built so far.
+
+## Security note
+
+Training jobs run in Docker on the GPU box, which amounts to root for those jobs; this is accepted for a single demo account. No service or model key is sent to a Boat VM.
+
 ## Credits
 
 APIs and services: [Keenable](https://keenable.ai), [CREEM](https://creem.io), [Boat](https://boat.dev), [Verda](https://verda.com), [Halo](https://github.com/whitecircle/halo) by White Circle, [Claude Code](https://claude.com/claude-code).

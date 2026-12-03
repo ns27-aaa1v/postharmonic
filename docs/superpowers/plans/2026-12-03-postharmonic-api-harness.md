@@ -2,23 +2,26 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The API and run harness for postharmonic: ask, map, plan, approve with CREEM credits, an autonomous run in a Boat VM with GPU jobs on Verda, findings, and a Keenable watch, by 16:30 on 3 December 2026.
+**Goal:** The API and run harness for postharmonic: ask, map, plan, approve with CREEM credits, a run of parallel agent tracks (one Boat VM each) that search through Keenable, build models from scratch or simulate in MuJoCo, and train on a shared GPU share pool; findings; a CREEM marketplace for the models and datasets; and a Keenable watch. By 16:30 on 3 December 2026.
 
-**Architecture:** One FastAPI process (one uvicorn worker) on Postgres, with DBOS workflows for mapping, planning and runs. The run's agent is Claude Code in a Boat VM, writing files that the API polls; GPU jobs go over SSH to one Verda H100 through a forced command. Contract first: response models and fixtures are served before any handler is real, so the web lane starts at once.
+**Architecture:** One FastAPI process (one uvicorn worker) on Postgres, with DBOS workflows for mapping, planning, runs (a parent with one child per track), and GPU job scheduling. Agents run in Boat VMs under a pluggable harness (pi or Claude Code) and reach Keenable, the board, the job scheduler and their LLM only through gateways on the API with a run-scoped token. GPU jobs go over SSH to a Verda box through a forced command that checks a job token. Contract first: response models and fixtures are served before any handler is real, so the web lane starts at once.
 
-**Tech Stack:** Python 3.13, uv, FastAPI, SQLAlchemy 2, psycopg 3, Postgres 16, pydantic-settings, Pydantic AI (OpenAI-compatible provider on Verda Inference), DBOS 3.7.0, `keenable` SDK, httpx (CREEM and Boat REST), pytest, ruff.
+**Tech Stack:** Python 3.13, uv, FastAPI, SQLAlchemy 2, psycopg 3, Postgres 16, pydantic-settings, Pydantic AI (OpenAI-compatible provider on Verda Inference), DBOS 3.7.0, `keenable` SDK, httpx (CREEM and Boat REST, LLM passthrough), `cryptography` (Fernet), pytest, ruff.
 
-**Spec:** `docs/superpowers/specs/2026-12-03-postharmonic-design.md`. Halo commands: `docs/research/2026-12-03-halo-runbook.md`.
+**Spec:** `docs/superpowers/specs/2026-12-03-postharmonic-design.md` (revised 12:40 for the pivot). Halo commands: `docs/research/2026-12-03-halo-runbook.md`.
+
+> **Pivot, 12:40.** Tasks 1 to 10 below were written for the single-agent design. Read the section "Pivot delta" first: it says what changes in each task. Where a task's code conflicts with the delta or the spec, the spec wins.
 
 ## Global Constraints
 
 - Submission 18:00; repos public by 17:30; feature freeze 16:30.
-- Pricing: 1 credit = €0.10; packs 100 credits for €10 (1000 cents) and 500 credits for €45 (4500 cents); base 10 credits; 2 credits per GPU minute; `reserve_credits = ceil(1.2 × (base + 2 × est_gpu_minutes))`; `gpu_budget_seconds = (reserve_credits − base) / 2 × 60`; finished run charged `base + 2 × gpu_minutes`, failed run `2 × gpu_minutes`; GPU minutes rounded up once at settle; credits are integers; a charge never exceeds the hold.
-- Project states: `mapping → planning → planned → running → done`, any to `failed`; `stalled` is a run flag.
+- Pricing: 1 credit = €0.10; packs 100 credits for €10 (1000 cents) and 500 credits for €45 (4500 cents); 5 credits per track; 0.5 credits per GPU share-minute (a share is ¼ H100); 1 credit per 10 Keenable calls; platform inference per million tokens per model (BYOK free); `reserve = ceil(1.2 × (5 × tracks + 0.5 × est_share_minutes + ceil(est_searches / 10) + inference_credits(est_tokens))) + spawn_allowance`; settle `5 × finished_tracks + ceil(0.5 × share_minutes) + ceil(searches / 10) + inference_credits(tokens)`; rounding once at settle; credits are integers; a charge never exceeds the hold.
+- Project states: `mapping → planning → planned → running → done`, any to `failed`; `stalled` is a track flag.
+- Tracks: at most 4 live and 6 per run; only `run_project` spawns them. GPU quota at most 16 shares per run.
 - Run cap 25 minutes wall clock; stall flag after 5 minutes without an event; heartbeat every 30 seconds during GPU jobs.
 - Webhooks verify signatures on the raw body before parsing and deduplicate on the event id.
-- Credits are granted only from the server-side pack table.
-- The Keenable key never enters the VM.
+- Credits are granted only from the server-side pack table; licenses only for known products from verified webhooks.
+- No service or LLM key ever enters a VM. VMs hold `PH_TOKEN` and per-job tokens only.
 - Operation IDs are the handler function names (the web client is named after them).
 - One uvicorn worker. No `--workers`.
 - No product code was written before today; kit files enter as fresh commits, credited in the README.
@@ -30,6 +33,31 @@
 3. The agent leaves a half-written or malformed line in `events.jsonl`: the poller skips garbage, never parses a partial line, and resumes from the right offset. Test in Task 8 (`test_split_complete_lines_*`).
 4. A GPU job starts with little budget left: it is cut off at the remaining budget, and a job with none left is refused. Test in Task 7 (`test_gpu_refuses_when_budget_spent`, `test_remaining_budget`).
 5. An empty or 5,000-character question: rejected with 422 before any paid call. Test in Task 2 (`test_question_length_is_validated`).
+6. Two placements race for the same GPU share, or a VM dies mid-job: no share is double-booked, and the stale-job sweep frees it. Test in Task 8b (`test_no_double_booking`, `test_stale_job_freed`).
+7. The API restarts while a proposal is being accepted: exactly one track is spawned. Test in Task 8 (`test_accept_spawns_once_across_restart`).
+8. An agent asks the LLM gateway for anything after its budget or its run has ended, or tries to read a key: 402 or 401, and no key in any response or log. Test in Task 8c (`test_gateway_never_echoes_key`, `test_gateway_402_at_budget`).
+9. A listing webhook delivered twice: one license. Test in Task 9 (`test_duplicate_listing_event_one_license`).
+
+---
+
+## Pivot delta (12:40)
+
+The spec is the source of truth. Per task:
+
+| Task | Change |
+|---|---|
+| 1 Kit setup | Add `cryptography` to the API deps. Settings gain `PH_TOKEN_SECRET`, `JOB_TOKEN_SECRET`, `FERNET_KEY`, `API_PUBLIC_URL`, the platform model price table |
+| 2 Contract | Models and fixtures for: `plan.tracks[]`, `gpu_quota_shares`; `run.tracks[]` with `jobs[]`, spend fields, `proposals[]`, `agent`; sources `arch_spec`, `found_by`; board posts; artifacts; listings; `GET /api/gpus`, `/api/agent-models`, `/api/provider-keys`; per-track event cursor. Fixture states add a running project with 3 tracks, packed jobs, a pending proposal, and a done project with a published listing |
+| 3 Spikes | Replace with the spike list in the spec (DBOS child workflows and `send`/`recv`; CREEM products and licenses; Boat 4 VMs and outbound HTTPS; pi + Kimi and Claude Code through a stub gateway; 4× H100, MPS packing, MIG) |
+| 4 Pricing and ledger | New formulas above; ledger kinds add `sale` and `fee`; tests for each term, failed tracks, rounding once, spawn allowance top-up |
+| 5 CREEM and webhooks | Add CREEM product creation and listing checkout; the webhook routes by product to a credit grant or a license; license validation (or own token). Keenable webhook unchanged |
+| 6 Map and plan | Fetch prompt adds `arch_spec`; the planner emits tracks, kinds, `depends_on`, estimates and `gpu_quota_shares` with a reason; validation caps tracks at 4 and shares at 16, regenerates once |
+| 7 Harness and GPU | `ph` gains `search`, `fetch`, `post`, `board`, `wait-data`, `propose`, `gpu --shares --async`, `wait`, `put-data`, `publish`, all over HTTPS to the gateway with `PH_TOKEN`; the in-VM budget logic is removed (the scheduler owns it). `run.sh` dispatches to `harness/agents/{claude-code,pi}/start.sh`. `BRIEF.md` per kind with the share-size table and "launch jobs, not tracks". `run-job` verifies job tokens, pins `--gpus` and `PH_MEM_FRACTION`, adds `put`, drops the global lock. Templates `arch/`, `sim/`, `posttrain/` |
+| 8 Launcher, poller, workflows | `run_project` becomes a parent that starts child `run_track` workflows and runs the proposal loop (`DBOS.recv_async`, `review_proposal`, code guards, spawn); then `synthesize`, `collect_artifacts`, `settle`, `create_monitor`. The poller works per track |
+| 8b (new) GPU scheduler | `gpu_boxes`, `gpu_shares`, `gpu_jobs` tables; the scheduler workflow (round-robin, quota, best fit, `SKIP LOCKED`); job tokens; the stale-job sweep; `/api/agent/jobs*`; `GET /api/gpus` |
+| 8c (new) Gateways | `/api/agent/search`, `/fetch`, `/board`, `/proposals`, `/publish` with `PH_TOKEN` and metering; the LLM gateway (OpenAI- and Anthropic-shaped, SSE passthrough, usage metering, 402); provider keys with Fernet |
+| 9 Approve, watch, follow-up | Approve takes `agent` and `spawn_allowance_credits`; proposal approve and reject; manual add track; artifact publish; `/api/market/*` |
+| 10 End to end | The demo in the spec: golden arch run, agent comparison, sim run, money path with publish, buy and download |
 
 ---
 
