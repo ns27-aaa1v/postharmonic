@@ -11,6 +11,7 @@ the unseen friction. CPU only; a config runs in well under a minute.
 """
 
 import json
+import os
 import sys
 import time
 
@@ -18,7 +19,7 @@ import gymnasium as gym
 import numpy as np
 
 
-def rollouts(env, scales, steps, rng, base_friction, frames=None):
+def rollouts(env, scales, steps, rng, base_friction, frames=None, on_frame=None):
     xs, us, dxs, lengths = [], [], [], []
     for scale in scales:
         env.unwrapped.model.geom_friction[:] = base_friction * np.array([scale, 1.0, 1.0])
@@ -35,11 +36,31 @@ def rollouts(env, scales, steps, rng, base_friction, frames=None):
             n += 1
             if frames is not None:
                 frames.append(env.render())
+                if on_frame:
+                    on_frame(frames[-1])
             obs = nxt
             if term or trunc:
                 break
         lengths.append(n)
     return np.array(xs), np.array(us), np.array(dxs), lengths
+
+
+class LiveFrame:
+    """Writes every other frame to a JPEG, atomically, paced to real time."""
+
+    def __init__(self, path, fps):
+        self.path, self.dt, self.n, self.t = path, 1.0 / fps, 0, time.monotonic()
+
+    def __call__(self, frame):
+        import imageio.v3 as iio
+
+        self.n += 1
+        if self.n % 2 == 0:
+            tmp = self.path + ".tmp.jpg"
+            iio.imwrite(tmp, frame, quality=70)
+            os.replace(tmp, self.path)
+        self.t += self.dt
+        time.sleep(max(0.0, self.t - time.monotonic()))
 
 
 def features(x, u):
@@ -95,7 +116,12 @@ def main() -> int:
         venv = gym.make(cfg.get("env", "Hopper-v5"), render_mode="rgb_array", width=640,
                         height=480, terminate_when_unhealthy=False)
         frames = []
-        rollouts(venv, [float(np.mean([tlo, thi]))], steps, rng, base, frames=frames)
+        fps = int(cfg.get("fps", 50))
+        live = LiveFrame(os.path.join(os.path.dirname(os.path.abspath(video)), "live.jpg"), fps)
+        # One episode at the training friction, then the unseen ones, played in real time so the
+        # graph view can watch the sandbox live (it polls live.jpg); the video holds all of them.
+        scales = [float(np.mean([lo, hi])), float(np.mean([tlo, thi])), float(tlo)]
+        rollouts(venv, scales, steps, rng, base, frames=frames, on_frame=live)
         venv.close()
         iio.imwrite(video, frames, fps=int(cfg.get("fps", 50)))
         metrics["video_frames"] = len(frames)

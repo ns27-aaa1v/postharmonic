@@ -5,11 +5,13 @@ job, `run-<J>.log` for a CPU one). When the run ends, `keep()` copies every job'
 ARTIFACTS_DIR/<main run>/logs/ before the VM stops, so the terminal still opens afterwards.
 """
 
+import base64
+import binascii
 import re
 import shlex
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -106,3 +108,32 @@ async def job_log(project_id: str, job_id: str) -> JobLog:
         if text is not None:
             out.text, out.live = text, True
     return out
+
+
+FRAME = 'f=$(ls -t /work/exp/*/out/live.jpg 2>/dev/null | head -1); [ -n "$f" ] && base64 -w0 "$f"'
+
+
+@router.get(
+    "/projects/{project_id}/sandboxes/{track}/frame",
+    responses={200: {"content": {"image/jpeg": {}}}, 404: {"description": "No live frame"}},
+)
+async def sandbox_frame(project_id: str, track: str) -> Response:
+    """The newest frame a simulation in this sandbox rendered (mj.py writes out/live.jpg in real
+    time), for the graph view to poll while the sandbox is live. T1 is a single run's sandbox."""
+    if not SAFE.match(track):
+        raise HTTPException(404, "no such sandbox")
+    with Session(get_engine()) as s:
+        runs = list(s.scalars(select(RunRow).where(RunRow.project_id == project_id)))
+    run = next((r for r in runs if r.track == track), None)
+    if run is None and track == "T1":
+        run = next((r for r in runs if r.parent_id is None and r.sandbox_id), None)
+    if run is None or run.status not in ("starting", "running") or not run.sandbox_id:
+        raise HTTPException(404, "the sandbox is not live")
+    code, out = await boat.exec(run.sandbox_id, FRAME, timeout=10)
+    try:
+        data = base64.b64decode(out.strip(), validate=True) if code == 0 else b""
+    except (binascii.Error, ValueError):
+        data = b""
+    if not data:
+        raise HTTPException(404, "no simulation frame yet")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})

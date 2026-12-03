@@ -84,3 +84,21 @@ def test_kept_log_is_served_after_the_run(database, monkeypatch, tmp_path):
         assert c.get("/api/projects/p1/jobs/J9/log").status_code == 404
         assert c.get("/api/projects/p1/jobs/..%2Fx/log").status_code == 404
     get_settings.cache_clear()
+
+
+def test_live_frame_comes_from_the_sandbox(database, monkeypatch):
+    import base64
+
+    jpeg = b"\xff\xd8\xff\xe0fakejpeg"
+
+    async def fake_exec(sid, command, **kw):
+        assert "live.jpg" in command
+        return 0, base64.b64encode(jpeg).decode()
+
+    monkeypatch.setattr(joblogs.boat, "exec", fake_exec)
+    with TestClient(app) as c:
+        _project()
+        r = c.get("/api/projects/p1/sandboxes/T1/frame")
+        assert r.status_code == 200 and r.content == jpeg
+        assert r.headers["content-type"] == "image/jpeg"
+        assert c.get("/api/projects/p1/sandboxes/T2/frame").status_code == 404

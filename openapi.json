@@ -835,6 +835,57 @@
     }
    }
   },
+  "/api/projects/{project_id}/sandboxes/{track}/frame": {
+   "get": {
+    "summary": "Sandbox Frame",
+    "description": "The newest frame a simulation in this sandbox rendered (mj.py writes out/live.jpg in real\ntime), for the graph view to poll while the sandbox is live. T1 is a single run's sandbox.",
+    "operationId": "sandbox_frame",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "track",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Track"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       },
+       "image/jpeg": {}
+      }
+     },
+     "404": {
+      "description": "No live frame"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/health": {
    "get": {
     "summary": "Health",
