@@ -1,0 +1,22 @@
+name: postharmonic
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postharmonic
+      POSTGRES_PASSWORD: postharmonic
+      POSTGRES_DB: postharmonic
+    ports:
+      # Not 5432, so a Postgres already installed on a laptop does not block this one.
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postharmonic -d postharmonic"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  db-data:
