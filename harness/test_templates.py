@@ -7,27 +7,49 @@ TEMPLATES = pathlib.Path(__file__).parent / "templates"
 
 # Stand-ins for the Halo image's python and halo: they log their arguments, and halo keeps a copy
 # of the config it was given and writes a checkpoint under its output_dir the way a real run does.
+# Like Halo's run_setup, it refuses an output_dir that already exists.
 FAKE_PYTHON = '#!/usr/bin/env bash\necho "python $*" >> "$CALLS"\nif [ "$1" = score.py ]; then echo "{}"; fi\n'
 FAKE_HALO = """#!/usr/bin/env bash
 echo "halo $*" >> "$CALLS"
 cp "$3" "$CALLS.$3"
-mkdir -p "$(sed -n 's/^output_dir: //p' "$3")/checkpoint-80"
+out="$(sed -n 's/^output_dir: //p' "$3")"
+if [ -e "$out" ]; then echo "output_dir $out already exists" >&2; exit 1; fi
+mkdir -p "$out/checkpoint-80"
 """
 
 
-def _experiment(tmp_path, *args):
+def _run(tmp_path, *args, check=True):
     exp, bin_dir, calls = tmp_path / "exp" / "E1", tmp_path / "bin", tmp_path / "calls"
-    exp.mkdir(parents=True)
-    bin_dir.mkdir()
-    for name in ("experiment.sh", "config.yaml"):
-        shutil.copy(TEMPLATES / name, exp / name)
-    for name, body in (("python", FAKE_PYTHON), ("halo", FAKE_HALO)):
-        (bin_dir / name).write_text(body)
-        (bin_dir / name).chmod(0o755)
+    if not exp.exists():
+        exp.mkdir(parents=True)
+        bin_dir.mkdir()
+        for name in ("experiment.sh", "config.yaml"):
+            shutil.copy(TEMPLATES / name, exp / name)
+        for name, body in (("python", FAKE_PYTHON), ("halo", FAKE_HALO)):
+            (bin_dir / name).write_text(body)
+            (bin_dir / name).chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CALLS": str(calls),
            "PH_EXP_DIR": str(exp)}
-    subprocess.run(["bash", "experiment.sh", *args], cwd=exp, env=env, check=True)
-    return exp, calls
+    return subprocess.run(["bash", "experiment.sh", *args], cwd=exp, env=env, check=check, capture_output=True,
+                          text=True)
+
+
+def _experiment(tmp_path, *args):
+    _run(tmp_path, *args)
+    return tmp_path / "exp" / "E1", tmp_path / "calls"
+
+
+def test_a_retry_replaces_the_earlier_output(tmp_path):
+    _run(tmp_path, "8")
+    _run(tmp_path, "8")
+    _run(tmp_path, "r8=out/checkpoint-80")
+    _run(tmp_path, "r8=out/checkpoint-80")
+
+
+def test_an_unknown_argument_fails_before_any_work(tmp_path):
+    res = _run(tmp_path, "8", "--no-base", check=False)
+    assert res.returncode == 2 and "--no-base" in res.stderr
+    assert not (tmp_path / "calls").exists()
 
 
 def test_experiment_script_gives_halo_absolute_paths(tmp_path):

@@ -27,6 +27,8 @@ You run the approved plan in `/work/plan.json`. The run is complete only when `p
 | `ph gpu <exp> -- <command...>` | Runs a command on the GPU box in that experiment's directory, inside the Halo image, under the remaining GPU budget, then copies `out/` back. Logged to `gpu-J<n>.log` |
 | `ph metric <exp> <name> <value> --from <path> [--baseline <value>]` | Records a measured number. `<path>` is a file under `/work/exp/<exp>/` that a successful `ph run` or `ph gpu` job of that experiment wrote |
 | `ph propose <exp> "<why>"` | Allows one experiment that is not in the plan. Only one per run |
+| `ph web search <query> [--as-of DATE] [--n N]` | Searches the web, up to 10 results (default 8). Writes `/work/web/W<k>.json` and prints title, URL, published and acquired dates per result |
+| `ph web fetch <url> [--as-of DATE]` | Fetches one page's text into `/work/web/W<k>.md` and prints its length, acquired date and status |
 | `ph note <text>` | A progress line in the live log |
 | `ph finish` | Checks `results.json` and `report.md`, lists every problem, and exits 1 until there are none |
 
@@ -34,11 +36,15 @@ You run the approved plan in `/work/plan.json`. The run is complete only when `p
 
 `ph run` and `ph gpu` refuse a job (exit 3) for an experiment that is not in the plan and not proposed, after 3 jobs in one experiment, after a command has failed twice with the same inputs, and `ph gpu` once the GPU budget is spent.
 
+`ph web` is your only web access, at most 30 calls per run. `--as-of DATE` (`YYYY-MM-DD` or RFC 3339) answers with the web as it was at that date. So a dataset built from pages before a cutoff and evaluated on what came after is a valid backtest. To use a web file in an experiment, copy it into `/work/exp/<id>/`, so the job lists it as an input. Web results are not sources: do not cite them as `[S#]`, and every number still comes from `ph metric`.
+
 ## Running an experiment
 
 Data prep, training and scoring all need the GPU box's Halo image, so they run as one `ph gpu` job per experiment: `experiment.sh` runs all three. A retry is a second job.
 
 `bash experiment.sh [RANK ...] [NAME=ADAPTER_DIR ...]` prepares the data once, trains one LoRA adapter per RANK into `out/r<RANK>/` (with `lora_alpha` = 2 × RANK), then scores the base model, every adapter it trained and each `NAME=ADAPTER_DIR` in one pass. The scores go into `out/score.json`, keyed `base`, `r<RANK>` and `NAME`, each with `exact` and `lenient`. Put a whole rank sweep in one job: one prep and one scoring pass cost far less GPU time than a job per rank.
+
+`experiment.sh` takes only those two kinds of argument and stops on anything else before it trains. It always scores the base model. A retry clears the earlier attempt's `out/r<RANK>/` (or `out/`), so rerunning the same command is safe. If you call `score.py` yourself, its only arguments are `HELDOUT_JSONL [NAME=ADAPTER_DIR ...] [--base MODEL_ID] [--limit N]`, where `--base` names the base model to load (default `Qwen/Qwen3-0.6B`). No flag skips the base model.
 
 In `config.yaml`, change other training settings only if the plan calls for it, and leave its `./` paths as they are. `experiment.sh` gives Halo copies with absolute paths, because Halo does not resolve `./` from the experiment directory.
 
