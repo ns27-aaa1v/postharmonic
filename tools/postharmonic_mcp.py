@@ -106,7 +106,9 @@ def _event_line(e: dict) -> str:
 async def list_projects() -> str:
     """List research projects, newest first, with their status."""
     rows = await _get("/projects")
-    return "\n".join(f"- `{p['id']}` {p['status']}: {p['question']}" for p in rows) or "No projects."
+    return (
+        "\n".join(f"- `{p['id']}` {p['status']}: {p['question']}" for p in rows) or "No projects."
+    )
 
 
 @server.tool()
@@ -215,7 +217,9 @@ async def findings(project_id: str) -> str:
 async def credits() -> str:
     """Credit balance, holds, and the packs on sale."""
     c = await _get("/credits")
-    packs = ", ".join(f"{p['id']} ({p['credits']} for €{p['price_cents'] / 100:.2f})" for p in c["packs"])
+    packs = ", ".join(
+        f"{p['id']} ({p['credits']} for €{p['price_cents'] / 100:.2f})" for p in c["packs"]
+    )
     return f"Balance {c['balance']}, held {c['held']}, available {c['available']}. Packs: {packs}."
 
 
