@@ -53,6 +53,13 @@ def test_verify_accepts_valid_and_rejects_tampered():
     assert not creem.verify(body, "", SECRET)
 
 
+def test_verify_refuses_everything_without_a_secret():
+    # With an empty secret, anyone can compute the HMAC and grant themselves credits.
+    body = b'{"id":"evt_1"}'
+    forged = hmac.new(b"", body, hashlib.sha256).hexdigest()
+    assert not creem.verify(body, forged, "")
+
+
 def test_paid_checkout_grants_the_pack(client):
     assert _post(client, _paid_event("evt_1", "prod_1")).status_code == 200
     credits = client.get("/api/credits").json()
