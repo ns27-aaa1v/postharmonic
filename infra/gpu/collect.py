@@ -33,7 +33,9 @@ def collect(host: str, key: str, kind: str, run: str, name: str, dest: str | pat
     dest = pathlib.Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     final, part = dest / "artifact.tar", dest / f".artifact.tar.{os.getpid()}"
+    # accept-new: the API container starts with no known_hosts, as the Boat VMs do (harness/ph).
     ssh = ["ssh", "-i", key, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+           "-o", "StrictHostKeyChecking=accept-new",
            f"ph@{host}", f"{VERB[kind]} {run} {name}"]
     sha, size = hashlib.sha256(), 0
     proc = subprocess.Popen(ssh, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
