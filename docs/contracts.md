@@ -39,6 +39,10 @@ Citations in `report_md`, in `HypothesisVerdict.evidence` and in hypothesis text
 
 CREEM's `checkout.completed` webhook (`/api/webhooks/creem`, signature checked) marks the license paid when the product is a listing's, keyed on the checkout id so a resend changes nothing; any other product is a credit pack, as before. Test mode by default (`CREEM_API_BASE=https://test-api.creem.io/v1`, key `creem_test_…`); `infra/creem_products.py` creates the two credit-pack products once and prints `PRICING__PACKS`.
 
+### Compute: `GET /api/compute` (`api/app/compute.py`)
+
+What credits buy and what the GPU pool is doing now, for the compute page and its paywall. `offers[]` lists the research sandbox (per run), a GPU share (a quarter GPU, per share-minute) and a whole GPU-minute, each with its price in credits. `credit_cents` is the euro price of a credit at the best pack. `unlocked` is false while `available_credits` is under `min_run_credits` (one sandbox and one GPU minute): the page then shows the credit packs instead of a start button, and approve answers 402 as before. `pool` is `{gpu, shares_total, shares_busy, reachable, jobs[] {name, state, shares, run_id, experiment_id, elapsed}}`, read from `run-job queue` at most every 5 s; with the GPU box unreachable, `reachable` is false and the rest still answers. `sandboxes_live` counts live VMs.
+
 ### Graph view: `GET /api/projects/{id}/graph`
 
 Returns `Graph` (`api/app/graph.py`). Poll it like the project while the run is live; it is built from recorded data only (plan, run events, `jobs.jsonl` provenance, saved artifacts), never from an LLM, so every number in a summary was measured.

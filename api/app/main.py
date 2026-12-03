@@ -5,6 +5,7 @@ from dbos import DBOS
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
+from app.compute import router as compute_router
 from app.config import get_settings
 from app.db import Base, get_engine
 from app.market import router as market_router
@@ -45,6 +46,7 @@ app = FastAPI(title="postharmonic", lifespan=lifespan, generate_unique_id_functi
 app.include_router(router)
 app.include_router(web_router)
 app.include_router(market_router)
+app.include_router(compute_router)
 
 
 @app.get("/api/health")

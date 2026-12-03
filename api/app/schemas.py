@@ -395,3 +395,41 @@ class LicenseOut(BaseModel):
     listing_id: str
     status: Literal["pending", "paid"]
     download_url: str | None = None  # set once CREEM's webhook confirms the payment
+
+
+class ComputeOffer(BaseModel):
+    id: str  # sandbox | gpu_share | gpu_minute
+    title: str
+    unit: str
+    credits: float
+    detail: str
+
+
+class GpuJob(BaseModel):
+    name: str  # ph-<run>-<exp>[-<job>]
+    state: str  # running | pending | ...
+    shares: int
+    run_id: str | None = None
+    experiment_id: str | None = None
+    elapsed: str = ""
+
+
+class GpuPool(BaseModel):
+    gpu: str
+    shares_total: int
+    shares_busy: int = 0
+    reachable: bool  # false: the GPU box did not answer; the price list still holds
+    jobs: list[GpuJob] = []
+
+
+class Compute(BaseModel):
+    """GET /api/compute: what credits buy, what it costs, and the GPU pool right now."""
+
+    offers: list[ComputeOffer]
+    credit_cents: float | None  # euro cents per credit at the best pack
+    available_credits: int
+    min_run_credits: int  # one sandbox and one GPU minute
+    unlocked: bool  # available_credits covers the smallest run; else the paywall shows
+    sandboxes_live: int
+    max_tracks: int
+    pool: GpuPool

@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     # 1 keeps every run in a single sandbox.
     max_tracks: int = 3
     gpu_shares: int = 4  # quarter-GPU Slurm shards on the GPU box (one H200: 4)
+    gpu_name: str = "H200"
     stall_seconds: int = 5 * 60
     pricing: Pricing = Field(default_factory=Pricing)
 

@@ -768,6 +768,24 @@
     }
    }
   },
+  "/api/compute": {
+   "get": {
+    "summary": "Get Compute",
+    "operationId": "get_compute",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Compute"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/health": {
    "get": {
     "summary": "Health",
@@ -829,6 +847,97 @@
      "pack"
     ],
     "title": "CheckoutRequest"
+   },
+   "Compute": {
+    "properties": {
+     "offers": {
+      "items": {
+       "$ref": "#/components/schemas/ComputeOffer"
+      },
+      "type": "array",
+      "title": "Offers"
+     },
+     "credit_cents": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Credit Cents"
+     },
+     "available_credits": {
+      "type": "integer",
+      "title": "Available Credits"
+     },
+     "min_run_credits": {
+      "type": "integer",
+      "title": "Min Run Credits"
+     },
+     "unlocked": {
+      "type": "boolean",
+      "title": "Unlocked"
+     },
+     "sandboxes_live": {
+      "type": "integer",
+      "title": "Sandboxes Live"
+     },
+     "max_tracks": {
+      "type": "integer",
+      "title": "Max Tracks"
+     },
+     "pool": {
+      "$ref": "#/components/schemas/GpuPool"
+     }
+    },
+    "type": "object",
+    "required": [
+     "offers",
+     "credit_cents",
+     "available_credits",
+     "min_run_credits",
+     "unlocked",
+     "sandboxes_live",
+     "max_tracks",
+     "pool"
+    ],
+    "title": "Compute",
+    "description": "GET /api/compute: what credits buy, what it costs, and the GPU pool right now."
+   },
+   "ComputeOffer": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "unit": {
+      "type": "string",
+      "title": "Unit"
+     },
+     "credits": {
+      "type": "number",
+      "title": "Credits"
+     },
+     "detail": {
+      "type": "string",
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "title",
+     "unit",
+     "credits",
+     "detail"
+    ],
+    "title": "ComputeOffer"
    },
    "Credits": {
     "properties": {
@@ -1085,6 +1194,92 @@
      "next_directions"
     ],
     "title": "Findings"
+   },
+   "GpuJob": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "state": {
+      "type": "string",
+      "title": "State"
+     },
+     "shares": {
+      "type": "integer",
+      "title": "Shares"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "experiment_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Experiment Id"
+     },
+     "elapsed": {
+      "type": "string",
+      "title": "Elapsed",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "state",
+     "shares"
+    ],
+    "title": "GpuJob"
+   },
+   "GpuPool": {
+    "properties": {
+     "gpu": {
+      "type": "string",
+      "title": "Gpu"
+     },
+     "shares_total": {
+      "type": "integer",
+      "title": "Shares Total"
+     },
+     "shares_busy": {
+      "type": "integer",
+      "title": "Shares Busy",
+      "default": 0
+     },
+     "reachable": {
+      "type": "boolean",
+      "title": "Reachable"
+     },
+     "jobs": {
+      "items": {
+       "$ref": "#/components/schemas/GpuJob"
+      },
+      "type": "array",
+      "title": "Jobs",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "gpu",
+     "shares_total",
+     "reachable"
+    ],
+    "title": "GpuPool"
    },
    "Graph": {
     "properties": {
