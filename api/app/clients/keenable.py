@@ -3,6 +3,7 @@
 import asyncio
 
 import httpx
+from keenable import Keenable
 
 from app.config import get_settings
 
@@ -41,3 +42,28 @@ async def fetch(url: str, prompt: str, schema: dict) -> dict:
     )
     results = body.get("results") or [{"url": url, "error": "empty response"}]
     return results[0]
+
+
+# Monitors go through the SDK, which the monitor spike exercised; it is synchronous.
+
+
+def _sdk() -> Keenable:
+    return Keenable(api_key=get_settings().keenable_api_key.get_secret_value())
+
+
+async def create_monitor(name: str, query: str, webhook_url: str | None) -> tuple[str, str | None]:
+    """Returns the monitor id and its webhook secret, which Keenable shows only on create."""
+    kwargs: dict = {"name": name, "search": {"query": query, "max_results": 8}}
+    if webhook_url:
+        kwargs["webhook"] = {"url": webhook_url, "events": ["monitor.result.found"]}
+    m = await asyncio.to_thread(_sdk().monitors.create, **kwargs)
+    return m.id, (m.webhook.secret if m.webhook else None)
+
+
+async def trigger(monitor_id: str) -> None:
+    await asyncio.to_thread(_sdk().monitors.trigger, monitor_id)
+
+
+async def results(monitor_id: str, limit: int = 10) -> list:
+    page = await asyncio.to_thread(_sdk().monitors.results, monitor_id, limit=limit)
+    return page.data

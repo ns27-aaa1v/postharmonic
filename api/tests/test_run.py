@@ -86,8 +86,13 @@ def test_approve_without_credits_is_402_with_shortfall(client):
     pid = _planned()
     r = client.post(f"/api/projects/{pid}/approve")
     assert r.status_code == 402
-    body = r.json()["detail"]
-    assert body["required"] == fixtures.PLAN.reserve_credits and body["available"] == 0
+    # The body is the Shortfall itself, as the 402 response in openapi.json declares.
+    assert r.json() == {
+        "required": fixtures.PLAN.reserve_credits,
+        "available": 0,
+        "shortfall": fixtures.PLAN.reserve_credits,
+        "suggested_pack": "starter",
+    }
 
 
 def test_approve_holds_the_reserve_and_starts_a_run(client):
@@ -102,7 +107,11 @@ def test_approve_holds_the_reserve_and_starts_a_run(client):
     assert run["gpu_budget_seconds"] == fixtures.PLAN.limits.gpu_budget_seconds
     with Session(get_engine()) as s:
         assert ledger.totals(s)[2] == 100 - fixtures.PLAN.reserve_credits
-    assert client.post(f"/api/projects/{pid}/approve").status_code == 409
+    # A second approve (a double click) returns the same project and starts nothing more.
+    again = client.post(f"/api/projects/{pid}/approve")
+    assert again.status_code == 200 and again.json()["run"] == run
+    with Session(get_engine()) as s:
+        assert s.query(RunRow).count() == 1
 
 
 def test_events_after_a_seq_in_order(client):

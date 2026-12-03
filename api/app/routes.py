@@ -1,14 +1,18 @@
+import asyncio
+import hashlib
 import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from dbos import DBOS, SetWorkflowID
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+from keenable.webhooks import WebhookVerificationError, verify_webhook
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import fixtures, ledger
-from app.clients import boat, creem
+from app import fixtures, ledger, llm
+from app.clients import boat, creem, keenable
 from app.config import get_settings
 from app.db import get_engine
 from app.models import EventRow, ProjectRow, RunRow, WatchHitRow, WebhookEventRow
@@ -151,6 +155,8 @@ async def approve_project(project_id: str) -> Project:
     st = get_settings()
     with Session(get_engine()) as s:
         row = _row(s, project_id)
+        if row.status in ("running", "done"):
+            return _project_out(s, row)  # a second approve, e.g. a double click
         if row.status != "planned" or not row.plan:
             raise HTTPException(409, f"project is {row.status}, not planned")
         running = s.scalar(
@@ -166,15 +172,13 @@ async def approve_project(project_id: str) -> Project:
             packs = sorted(st.pricing.packs, key=lambda p: p.credits)
             short = plan.reserve_credits - available
             pack = next((p for p in packs if p.credits >= short), packs[-1] if packs else None)
-            raise HTTPException(
-                402,
-                Shortfall(
-                    required=plan.reserve_credits,
-                    available=available,
-                    shortfall=short,
-                    suggested_pack=pack.id if pack else "",
-                ).model_dump(),
+            shortfall = Shortfall(
+                required=plan.reserve_credits,
+                available=available,
+                shortfall=short,
+                suggested_pack=pack.id if pack else "",
             )
+            return JSONResponse(shortfall.model_dump(), status_code=402)
         run_id = uuid4().hex[:12]
         s.add(
             RunRow(
@@ -234,7 +238,69 @@ def list_events(project_id: str, after: int = 0) -> list[Event]:
 async def check_watch(project_id: str) -> Project:
     if _fixtures():
         return _fixture(project_id)
-    raise _not_built()
+    with Session(get_engine()) as s:
+        row = _row(s, project_id)
+        monitor_id, question = row.monitor_id, row.question
+    if not monitor_id:
+        raise HTTPException(409, "this project has no watch; it starts when a run finishes")
+    await keenable.trigger(monitor_id)
+    # A fresh monitor can take seconds to find anything (monitor spike), so wait a little.
+    found: list = []
+    for _ in range(7):
+        found = await keenable.results(monitor_id, limit=10)
+        if found:
+            break
+        await asyncio.sleep(3)
+    await store_hits(project_id, question, found)
+    with Session(get_engine()) as s:
+        row = _row(s, project_id)
+        row.watch_checked_at = datetime.now(UTC)
+        s.commit()
+        return _project_out(s, row)
+
+
+def _hit_id(project_id: str, result) -> str:
+    key = result.id or hashlib.sha256(result.url.encode()).hexdigest()[:24]
+    return f"{project_id}:{key}"[:64]
+
+
+async def store_hits(project_id: str, question: str, results: list) -> None:
+    """Upserts Keenable monitor results as hits; only new hits pay for a triage call."""
+    with Session(get_engine()) as s:
+        new = [r for r in results if r.url and s.get(WatchHitRow, _hit_id(project_id, r)) is None]
+    notes = await asyncio.gather(
+        *(
+            llm.triage(
+                question,
+                r.title or r.url,
+                getattr(r, "text", None) or getattr(r, "summary", None) or "",
+            )
+            for r in new
+        ),
+        return_exceptions=True,
+    )
+    with Session(get_engine()) as s:
+        for r, note in zip(new, notes, strict=True):
+            hid = _hit_id(project_id, r)
+            if s.get(WatchHitRow, hid) is not None:
+                continue
+            published = None
+            if r.published_at:
+                try:
+                    published = datetime.fromisoformat(r.published_at.replace("Z", "+00:00"))
+                except ValueError:
+                    published = None
+            s.add(
+                WatchHitRow(
+                    id=hid,
+                    project_id=project_id,
+                    url=r.url,
+                    title=r.title or r.url,
+                    published_at=published,
+                    relevance_note=note if isinstance(note, str) else "",
+                )
+            )
+        s.commit()
 
 
 @router.post("/watch-hits/{hit_id}/follow-up", status_code=201)
@@ -243,7 +309,28 @@ async def start_follow_up(hit_id: str) -> Project:
         return fixtures.PROJECTS["fx-mapping"].model_copy(
             update={"id": "fx-follow-up", "parent_id": "fx-done", "origin_hit_id": hit_id}
         )
-    raise _not_built()
+    with Session(get_engine()) as s:
+        hit = s.get(WatchHitRow, hit_id)
+        if hit is None:
+            raise HTTPException(404, f"no watch hit {hit_id}")
+        if hit.follow_up_project_id:
+            return _project_out(s, _row(s, hit.follow_up_project_id))
+        parent = _row(s, hit.project_id)
+        pid = uuid4().hex[:12]
+        child = ProjectRow(
+            id=pid,
+            question=f"{parent.question} Follow-up given: {hit.title}",
+            status="mapping",
+            sources=[],
+            parent_id=parent.id,
+            origin_hit_id=hit.id,
+        )
+        s.add(child)
+        hit.follow_up_project_id = pid
+        s.commit()
+        out = _project_out(s, child)
+    await start_prepare(pid, out.question)
+    return out
 
 
 @router.get("/projects/{project_id}/desktop")
@@ -324,4 +411,22 @@ async def creem_webhook(request: Request) -> dict[str, str]:
 
 @router.post("/webhooks/keenable/{project_id}", include_in_schema=False)
 async def keenable_webhook(project_id: str, request: Request) -> dict[str, str]:
-    raise _not_built()
+    raw = await request.body()
+    with Session(get_engine()) as s:
+        row = s.get(ProjectRow, project_id)
+        secret, question = (row.monitor_secret, row.question) if row else (None, "")
+    if not secret:
+        raise HTTPException(404, "no watch with a webhook for this project")
+    try:
+        event = verify_webhook(raw, request.headers, secret)
+    except WebhookVerificationError as e:
+        raise HTTPException(401, "bad signature") from e
+    with Session(get_engine()) as s:
+        if s.get(WebhookEventRow, f"keenable:{event.id}"):
+            return {"status": "duplicate"}
+        s.add(WebhookEventRow(id=f"keenable:{event.id}"))
+        s.commit()
+    if event.type == "monitor.result.found" and event.data.result is not None:
+        await store_hits(project_id, question, [event.data.result])
+        return {"status": "stored"}
+    return {"status": "ignored"}

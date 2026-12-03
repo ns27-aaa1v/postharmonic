@@ -384,6 +384,25 @@ async def stop_step(run_id: str) -> None:
         await boat.stop(sid)
 
 
+@DBOS.step()
+async def create_monitor_step(run_id: str) -> None:
+    """The watch: a Keenable monitor on the question, created once the run has findings."""
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        project = s.get(ProjectRow, run.project_id)
+        if run.status != "done" or project.monitor_id:
+            return
+        pid, question = project.id, project.question
+    base = get_settings().public_base_url
+    # Keenable delivers only to HTTPS; without it, "check now" polls instead.
+    hook = f"{base}/api/webhooks/keenable/{pid}" if base.startswith("https://") else None
+    monitor_id, secret = await keenable.create_monitor(f"postharmonic-{pid}", question, hook)
+    with Session(get_engine()) as s:
+        project = s.get(ProjectRow, pid)
+        project.monitor_id, project.monitor_secret = monitor_id, secret
+        s.commit()
+
+
 @DBOS.workflow()
 async def run_project(run_id: str) -> None:
     cap = get_settings().run_cap_seconds
@@ -404,3 +423,7 @@ async def run_project(run_id: str) -> None:
         stop_reason = f"run failed: {type(e).__name__}: {str(e)[:200]}"
     await finish_step(run_id, stop_reason)
     await stop_step(run_id)
+    try:
+        await create_monitor_step(run_id)
+    except Exception:  # noqa: BLE001 - a missing watch must not fail a finished run
+        DBOS.logger.exception("creating the Keenable monitor failed")
