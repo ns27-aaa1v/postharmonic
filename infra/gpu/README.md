@@ -15,8 +15,9 @@ The box bills from `up` until `down`: $5.508/h on-demand, $2.754/h spot, which V
 set -a; . ./.env; set +a          # VERDA_CLIENT_ID, VERDA_CLIENT_SECRET
 uv run --with verda==1.25.0 infra/gpu/box.py up ~/.ph-gpu-box.json ~/.ssh/id_ed25519.pub
 IP=$(jq -r .ip ~/.ph-gpu-box.json)
-scp infra/gpu/setup.sh infra/gpu/run-job ph_gpu.pub root@$IP:/root/
-ssh root@$IP bash /root/setup.sh /root/ph_gpu.pub   # about 7 min; prints the host key last
+head -c 32 /dev/urandom | base64 > job.secret   # same value as the API's JOB_TOKEN_SECRET
+scp infra/gpu/setup.sh infra/gpu/run-job infra/gpu/prep_tinystories.py ph_gpu.pub job.secret root@$IP:/root/
+ssh root@$IP bash /root/setup.sh /root/ph_gpu.pub /root/job.secret   # about 10 min; prints the host key last
 ```
 
 The last line `setup.sh` prints is the box's host key; it goes into the Boat VM's `known_hosts` as `<IP> <key>`.
