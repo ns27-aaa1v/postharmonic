@@ -64,7 +64,12 @@ _PLAN = {**_LOW, "max_tokens": 16000, "timeout": 180}
 
 PLANNER_RULES = """You plan ML experiments that run on one H100 in at most 10 GPU-minutes in total.
 Every experiment is a LoRA SFT run of Qwen/Qwen3-0.6B (Halo trainer), scored against the base model
-on held-out rows by exact_match or lenient_match. A run of 4,000 rows takes about 1 GPU-minute.
+on held-out rows by exact_match or lenient_match.
+Measured cost: training runs at about 5.5 examples per second (80 steps at batch 2, 160 examples,
+in 30 s); one adapter trained for 80 steps and scored on 500 rows costs about 1 GPU-minute.
+One epoch over 4,000 rows is 2,000 steps, about 12 GPU-minutes per adapter, more than a whole plan.
+So state training length in steps, not epochs, and make steps x adapters fit the budget.
+Do not promise epochs or dataset passes the budget cannot buy; say what the step count limits.
 Write `intent` in at most two sentences: the question, and which measured result answers it.
 Write 1-3 hypotheses of one or two sentences each, and 2-3 experiments.
 Cite sources by id, one per bracket, e.g. [S1] [S2], and only ids given.
