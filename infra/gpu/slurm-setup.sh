@@ -8,7 +8,7 @@
 # four shard:1 jobs). Jobs bigger than a node take whole nodes with --exclusive. Memory per shard is enforced by the job itself (PH_MEM_FRACTION, set by run-job).
 set -euo pipefail
 SHARDS_PER_GPU=${SHARDS_PER_GPU:-4}
-MAX_MINUTES=${MAX_MINUTES:-70}
+MAX_MINUTES=${MAX_MINUTES:-1440}  # a backstop; each job ends at its own timeout
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
@@ -55,6 +55,7 @@ SelectType=select/cons_tres
 SelectTypeParameters=CR_Core
 GresTypes=gpu,shard
 AccountingStorageType=accounting_storage/none
+MailProg=/bin/true
 JobAcctGatherType=jobacct_gather/none
 NodeName=$node CPUs=$cpus RealMemory=$mem_mb Gres=gpu:$gpus,shard:$((gpus * SHARDS_PER_GPU)) State=UNKNOWN
 PartitionName=gpu Nodes=ALL Default=YES MaxTime=$MAX_MINUTES State=UP
