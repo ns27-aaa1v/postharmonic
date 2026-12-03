@@ -1,7 +1,10 @@
+import json
 import os
 import pathlib
 import shutil
 import subprocess
+
+import pytest
 
 TEMPLATES = pathlib.Path(__file__).parent / "templates"
 
@@ -101,3 +104,63 @@ def test_experiment_script_sweeps_ranks_in_one_job(tmp_path):
          "r16=out/r16/checkpoint-80"),
     ]
     assert (exp / "out" / "score.json").exists()
+
+
+needs_godot = pytest.mark.skipif(shutil.which("godot") is None, reason="godot is not installed")
+
+
+def _sim(tmp_path, *args, gains=None, config_text=None):
+    exp = tmp_path / "E1"
+    exp.mkdir()
+    for name in ("sim.gd", "sim.json", "sim.sh"):
+        shutil.copy(TEMPLATES / name, exp / name)
+    if gains is not None:
+        config = json.loads((exp / "sim.json").read_text())
+        (exp / "sim.json").write_text(json.dumps({**config, "gains": gains}))
+    if config_text is not None:
+        (exp / "sim.json").write_text(config_text)
+    res = subprocess.run(["bash", "sim.sh", *args], cwd=exp, capture_output=True, text=True, check=False)
+    metrics = exp / "out" / "sim.json"
+    return res, json.loads(metrics.read_text()) if metrics.exists() else None
+
+
+@needs_godot
+def test_the_template_controller_balances_through_the_push(tmp_path):
+    res, m = _sim(tmp_path)
+    assert res.returncode == 0, res.stderr
+    assert (m["balanced"], m["seconds_balanced"], m["failure"]) == (True, 10.0, "")
+    assert m["max_abs_x"] < 1
+
+
+@needs_godot
+def test_without_cart_feedback_the_cart_leaves_the_track(tmp_path):
+    # The time comes from an independent Python model of the same dynamics: the pole stays up but
+    # the cart drifts past 2.4 m on frame 580.
+    res, m = _sim(tmp_path, gains={"theta": 20.0, "theta_dot": 2.0})
+    assert res.returncode == 0, res.stderr
+    assert (m["balanced"], m["failure"]) == (False, "track")
+    assert m["seconds_balanced"] == pytest.approx(580 / 60)
+
+
+@needs_godot
+def test_a_broken_config_leaves_no_metrics(tmp_path):
+    res, m = _sim(tmp_path, config_text="not json")
+    assert res.returncode != 0 and m is None
+
+
+def test_sim_rejects_an_unknown_option(tmp_path):
+    res, m = _sim(tmp_path, "--fast")
+    assert res.returncode == 2 and "--fast" in res.stderr and m is None
+
+
+@needs_godot
+def test_each_config_writes_its_own_metrics(tmp_path):
+    res, _ = _sim(tmp_path)
+    assert res.returncode == 0, res.stderr
+    exp = tmp_path / "E1"
+    config = json.loads((exp / "sim.json").read_text())
+    (exp / "angle_only.json").write_text(json.dumps({**config, "gains": {"theta": 20.0, "theta_dot": 2.0}}))
+    res = subprocess.run(["bash", "sim.sh", "angle_only.json"], cwd=exp, capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
+    assert json.loads((exp / "out" / "sim.json").read_text())["balanced"]
+    assert not json.loads((exp / "out" / "angle_only.json").read_text())["balanced"]

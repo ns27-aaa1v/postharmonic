@@ -16,7 +16,7 @@ from dbos import DBOS
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import artifacts, ledger, pricing, runlog
+from app import artifacts, ledger, media, pricing, runlog
 from app.clients import boat, creem, keenable
 from app.config import get_settings
 from app.db import get_engine
@@ -370,6 +370,12 @@ async def finish_step(run_id: str, stop_reason: str | None) -> None:
             "service": "harness",
             "message": f"invalid results.json: {str(e)[:200]}",
         }
+    videos: list[media.Video] = []
+    if findings is not None:
+        try:
+            videos = await media.collect(sid, jobs)
+        except Exception as e:  # noqa: BLE001 - a video that cannot be copied never fails a run
+            DBOS.logger.warning(f"run {run_id}: videos not copied: {e!r}")
     if stop_reason:
         failure = {"stage": "run", "service": "harness", "message": stop_reason}
     finished = findings is not None and not stop_reason
@@ -385,6 +391,7 @@ async def finish_step(run_id: str, stop_reason: str | None) -> None:
         project.status = "done" if finished else "failed"
         project.failure = failure
         if findings is not None:
+            findings.media = media.store(s, project_id, run_id, videos)
             project.findings = findings.model_dump(mode="json")
         s.commit()
     if customer:

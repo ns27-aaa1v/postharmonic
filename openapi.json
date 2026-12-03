@@ -63,6 +63,82 @@
     }
    }
   },
+  "/api/projects/{project_id}/media/{experiment_id}/{name}": {
+   "get": {
+    "summary": "Get Media",
+    "description": "A video the run rendered. Answers byte ranges, which browsers use to seek in <video>.",
+    "operationId": "get_media",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "experiment_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Experiment Id"
+      }
+     },
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Name"
+      }
+     },
+     {
+      "name": "range",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Range"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "video/mp4": {}
+      }
+     },
+     "206": {
+      "content": {
+       "video/mp4": {}
+      },
+      "description": "Partial Content"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/projects/{project_id}": {
    "get": {
     "summary": "Get Project",
@@ -705,6 +781,14 @@
         "type": "null"
        }
       ]
+     },
+     "media": {
+      "items": {
+       "$ref": "#/components/schemas/Media"
+      },
+      "type": "array",
+      "title": "Media",
+      "default": []
      }
     },
     "type": "object",
@@ -1157,6 +1241,52 @@
     ],
     "title": "Limits",
     "description": "contracts.md 5.3: shown with the price, enforced by the harness."
+   },
+   "Media": {
+    "properties": {
+     "experiment_id": {
+      "type": "string",
+      "title": "Experiment Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "url": {
+      "type": "string",
+      "title": "Url"
+     },
+     "sha256": {
+      "type": "string",
+      "title": "Sha256"
+     },
+     "bytes": {
+      "type": "integer",
+      "title": "Bytes"
+     },
+     "job_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Job Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "experiment_id",
+     "name",
+     "url",
+     "sha256",
+     "bytes",
+     "job_id"
+    ],
+    "title": "Media",
+    "description": "A video an experiment rendered; url is served by the API behind the site's login."
    },
    "Metric": {
     "properties": {

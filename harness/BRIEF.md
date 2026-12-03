@@ -11,7 +11,7 @@ You run the approved plan in `/work/plan.json`. The run is complete only when `p
 | `/work/plan.json` | The approved hypotheses and experiments. Each experiment names the hypothesis it tests and what it measures. |
 | `/work/sources.json` | The literature map, `S1` to `S8`. `ph sources` lists them with their read depth. |
 | `/work/papers/S#.md` | The full text of each source. |
-| `/work/templates/` | `experiment.sh`, `prep_agnews.py`, `config.yaml`, `score.py`: the experiment files to copy into `/work/exp/<id>/` and adapt. They run only on the GPU box, through `ph gpu`; the exact commands are under "Running an experiment". |
+| `/work/templates/` | `experiment.sh`, `prep_agnews.py`, `config.yaml`, `score.py`: the experiment files to copy into `/work/exp/<id>/` and adapt. They run only on the GPU box, through `ph gpu`; the exact commands are under "Running an experiment". `sim.gd`, `sim.sh` and `sim.json` are a cart-pole simulation that runs on this VM; see "Simulations". |
 | `/work/exp/<id>/` | One directory per experiment. Jobs run here; files a job writes under `out/` are its outputs. |
 | `/work/results.json` | You write this. Shape below. |
 | `/work/report.md` | You write this. Markdown, with citations. |
@@ -71,6 +71,18 @@ ph gpu E2 -- bash -lc 'bash experiment.sh 64 r8=../E1/out/r8/checkpoint-80'
 ```
 
 Record E2's metrics as `exact_match_r64` and `lenient_match_r64`, with `r8` as the baseline.
+
+## Simulations
+
+For a question about control or physical behaviour, `/work/templates/` also holds a cart-pole simulation in Godot: `sim.gd`, `sim.sh`, and `sim.json` with the controller's gains, a push and the physical constants. The controller's force is `gains.x·x + gains.x_dot·ẋ + gains.theta·θ + gains.theta_dot·θ̇`, capped at `force_max`. It runs on this VM's CPU with `ph run`, not `ph gpu`:
+
+```bash
+mkdir -p /work/exp/E1 && cp /work/templates/sim.* /work/exp/E1/
+ph run E1 -- bash sim.sh                                  # metrics only, a few seconds
+ph run E1 -- bash sim.sh --render angle_only.json         # a config you wrote, plus a video
+```
+
+Each run writes `out/<config>.json` with `balanced`, `seconds_balanced`, `failure` (`angle` past 12° or `track` past 2.4 m), `mean_abs_theta_deg`, `max_abs_x` and `mean_abs_force`. Record one metric per configuration and measure, named `<measures>_<config>`, for example `ph metric E1 seconds_balanced_angle_only <value> --from out/angle_only.json`; `ph finish` accepts `[E1:seconds_balanced_angle_only]` as citing the plan's `seconds_balanced`. `--render` also writes `out/<config>.mp4`, a 3D video of that run, and takes a few minutes. Render when the question asks to see the behaviour, and then render the configurations the verdicts rest on.
 
 ## Citations
 

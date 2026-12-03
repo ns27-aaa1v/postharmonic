@@ -1,14 +1,15 @@
 import asyncio
 import hashlib
 import json
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 from dbos import DBOS, SetWorkflowID
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 from keenable.webhooks import WebhookVerificationError, verify_webhook
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -17,7 +18,7 @@ from app import fixtures, graph, ledger, llm
 from app.clients import boat, creem, keenable
 from app.config import get_settings
 from app.db import get_engine
-from app.models import EventRow, ProjectRow, RunRow, WatchHitRow, WebhookEventRow
+from app.models import EventRow, MediaRow, ProjectRow, RunRow, WatchHitRow, WebhookEventRow
 from app.schemas import (
     CheckoutOut,
     CheckoutRequest,
@@ -138,6 +139,38 @@ def list_projects() -> list[ProjectSummary]:
     with Session(get_engine()) as s:
         rows = s.scalars(select(ProjectRow).order_by(ProjectRow.created_at.desc()))
         return [ProjectSummary.model_validate(r, from_attributes=True) for r in rows]
+
+
+@router.get(
+    "/projects/{project_id}/media/{experiment_id}/{name}",
+    response_class=Response,
+    responses={200: {"content": {"video/mp4": {}}}, 206: {"content": {"video/mp4": {}}}},
+)
+def get_media(
+    project_id: str, experiment_id: str, name: str, range: str | None = Header(None)
+) -> Response:
+    """A video the run rendered. Answers byte ranges, which browsers use to seek in <video>."""
+    with Session(get_engine()) as s:
+        data = s.scalar(
+            select(MediaRow.content).where(
+                MediaRow.project_id == project_id,
+                MediaRow.experiment_id == experiment_id,
+                MediaRow.name == name,
+            )
+        )
+    if data is None:
+        raise HTTPException(404, f"no video {experiment_id}/{name} in project {project_id}")
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600"}
+    m = re.fullmatch(r"bytes=(\d*)-(\d*)", range or "")
+    if not m or not (m[1] or m[2]):
+        return Response(data, media_type="video/mp4", headers=headers)
+    size = len(data)
+    start = int(m[1]) if m[1] else max(0, size - int(m[2]))
+    end = min(int(m[2]), size - 1) if m[1] and m[2] else size - 1
+    if start >= size or start > end:
+        return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+    headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    return Response(data[start : end + 1], 206, media_type="video/mp4", headers=headers)
 
 
 @router.get("/projects/{project_id}")
