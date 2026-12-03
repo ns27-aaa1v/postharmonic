@@ -259,3 +259,12 @@ def test_finish_requires_the_metric_the_plan_names(tmp_path, monkeypatch):
     _measured(tmp_path, monkeypatch, results=results)
     ph.main(["metric", "E1", "lenient_match", "0.87", "--from", "out/score.json"])
     assert any("H1" in p and "[E1:exact_match]" in p for p in ph.check_results(tmp_path))
+
+
+def test_check_9_accepts_a_per_rank_metric_of_the_planned_measure(tmp_path, monkeypatch):
+    _measured(tmp_path, monkeypatch, results=_results(cite="[E1:exact_match_r16]"))
+    ph.main(["metric", "E1", "exact_match_r16", "0.9", "--from", "out/score.json"])
+    ph.main(["metric", "E1", "exact_matches", "0.9", "--from", "out/score.json"])
+    assert not any("H1" in p for p in ph.check_results(tmp_path))
+    (tmp_path / "results.json").write_text(json.dumps(_results(cite="[E1:exact_matches]")))
+    assert any("H1" in p for p in ph.check_results(tmp_path))

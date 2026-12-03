@@ -11,7 +11,7 @@ You run the approved plan in `/work/plan.json`. The run is complete only when `p
 | `/work/plan.json` | The approved hypotheses and experiments. Each experiment names the hypothesis it tests and what it measures. |
 | `/work/sources.json` | The literature map, `S1` to `S8`. `ph sources` lists them with their read depth. |
 | `/work/papers/S#.md` | The full text of each source. |
-| `/work/templates/` | `prep_agnews.py`, `config.yaml`, `score.py`: the experiment files to copy into `/work/exp/<id>/` and adapt. They run only on the GPU box, through `ph gpu`; the exact commands are under "Running an experiment". |
+| `/work/templates/` | `experiment.sh`, `prep_agnews.py`, `config.yaml`, `score.py`: the experiment files to copy into `/work/exp/<id>/` and adapt. They run only on the GPU box, through `ph gpu`; the exact commands are under "Running an experiment". |
 | `/work/exp/<id>/` | One directory per experiment. Jobs run here; files a job writes under `out/` are its outputs. |
 | `/work/results.json` | You write this. Shape below. |
 | `/work/report.md` | You write this. Markdown, with citations. |
@@ -30,33 +30,39 @@ You run the approved plan in `/work/plan.json`. The run is complete only when `p
 | `ph note <text>` | A progress line in the live log |
 | `ph finish` | Checks `results.json` and `report.md`, lists every problem, and exits 1 until there are none |
 
+`ph run` and `ph gpu` block until the job ends, then exit with the job's exit code; `ph gpu` has already copied `out/` back by then. Run them in the foreground and read the result when they return. Do not background them or poll for results.
+
 `ph run` and `ph gpu` refuse a job (exit 3) for an experiment that is not in the plan and not proposed, after 3 jobs in one experiment, after a command has failed twice with the same inputs, and `ph gpu` once the GPU budget is spent.
 
 ## Running an experiment
 
-Data prep, training and scoring all need the GPU box's Halo image, so they run as one chained `ph gpu` command per experiment. A retry is a second job.
+Data prep, training and scoring all need the GPU box's Halo image, so they run as one `ph gpu` job per experiment: `experiment.sh` runs all three. A retry is a second job.
 
-With the AG News templates, LoRA r=8 against the base model (about 90 seconds of GPU time on the H100):
+`bash experiment.sh [RANK ...] [NAME=ADAPTER_DIR ...]` prepares the data once, trains one LoRA adapter per RANK into `out/r<RANK>/` (with `lora_alpha` = 2 × RANK), then scores the base model, every adapter it trained and each `NAME=ADAPTER_DIR` in one pass. The scores go into `out/score.json`, keyed `base`, `r<RANK>` and `NAME`, each with `exact` and `lenient`. Put a whole rank sweep in one job: one prep and one scoring pass cost far less GPU time than a job per rank.
+
+In `config.yaml`, change other training settings only if the plan calls for it, and leave its `./` paths as they are. `experiment.sh` gives Halo copies with absolute paths, because Halo does not resolve `./` from the experiment directory.
+
+A rank sweep against the base model (with the AG News templates, about 90 seconds of GPU time per rank on the H100):
 
 ```bash
 mkdir -p /work/exp/E1 && cp /work/templates/* /work/exp/E1/
-ph gpu E1 -- bash -lc 'mkdir -p data && python prep_agnews.py data 4000 500 && halo launch sft config.yaml && python score.py data/heldout.jsonl r8=out/checkpoint-80 > out/score.json'
+ph gpu E1 -- bash -lc 'bash experiment.sh 4 16 64'
 ```
 
-`out/score.json` holds `base` and `r8`, each with `exact` and `lenient`. Record both metrics from it, with the base model as the baseline:
+Record one metric per rank and measure, named `<measures>_r<rank>`, with the base model as the baseline. `ph finish` accepts `[E1:exact_match_r16]` as citing the plan's `exact_match`:
 
 ```bash
-ph metric E1 exact_match <r8.exact> --from out/score.json --baseline <base.exact>
-ph metric E1 lenient_match <r8.lenient> --from out/score.json --baseline <base.lenient>
+ph metric E1 exact_match_r16 <r16.exact> --from out/score.json --baseline <base.exact>
+ph metric E1 lenient_match_r16 <r16.lenient> --from out/score.json --baseline <base.lenient>
 ```
 
-LoRA r=64 against r=8: copy the templates into `/work/exp/E2/`, set `lora_r: 64` and `lora_alpha: 128` in its `config.yaml`, and run it after E1, because it scores E1's adapter, which stays on the GPU box:
+To compare against an adapter from an earlier experiment, name it as an argument. It stays on the GPU box, so run this after E1. LoRA r=64 against E1's r=8:
 
 ```bash
-ph gpu E2 -- bash -lc 'mkdir -p data && python prep_agnews.py data 4000 500 && halo launch sft config.yaml && python score.py data/heldout.jsonl r64=out/checkpoint-80 r8=../E1/out/checkpoint-80 > out/score.json'
+ph gpu E2 -- bash -lc 'bash experiment.sh 64 r8=../E1/out/r8/checkpoint-80'
 ```
 
-Record E2's metrics with `r64` as the value and `r8` as the baseline.
+Record E2's metrics as `exact_match_r64` and `lenient_match_r64`, with `r8` as the baseline.
 
 ## Citations
 
@@ -85,4 +91,4 @@ Record E2's metrics with `r64` as the value and `r8` as the baseline.
 6. Every paragraph of `report.md` with a decimal number or a percentage has a citation.
 7. Every `[S#]` in `report.md` is a paper you opened: you read `/work/papers/S#.md` or ran `ph sources S#`.
 8. Every quoted passage followed by `[S#]` appears word for word in that paper.
-9. Each verdict that is not `inconclusive` cites `[E#:<measures>]`: the metric the plan names, for an experiment the plan assigns to that hypothesis.
+9. Each verdict that is not `inconclusive` cites `[E#:<measures>]` or a per-rank form such as `[E#:<measures>_r16]`: the metric the plan names, for an experiment the plan assigns to that hypothesis.
