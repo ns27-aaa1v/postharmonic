@@ -40,6 +40,8 @@ Data prep, training and scoring all need the GPU box's Halo image, so they run a
 
 `bash experiment.sh [RANK ...] [NAME=ADAPTER_DIR ...]` prepares the data once, trains one LoRA adapter per RANK into `out/r<RANK>/` (with `lora_alpha` = 2 × RANK), then scores the base model, every adapter it trained and each `NAME=ADAPTER_DIR` in one pass. The scores go into `out/score.json`, keyed `base`, `r<RANK>` and `NAME`, each with `exact` and `lenient`. Put a whole rank sweep in one job: one prep and one scoring pass cost far less GPU time than a job per rank.
 
+`experiment.sh` takes only those two kinds of argument and stops on anything else before it trains. It always scores the base model. A retry clears the earlier attempt's `out/r<RANK>/` (or `out/`), so rerunning the same command is safe. If you call `score.py` yourself, its only arguments are `HELDOUT_JSONL [NAME=ADAPTER_DIR ...] [--base MODEL_ID] [--limit N]`, where `--base` names the base model to load (default `Qwen/Qwen3-0.6B`). No flag skips the base model.
+
 In `config.yaml`, change other training settings only if the plan calls for it, and leave its `./` paths as they are. `experiment.sh` gives Halo copies with absolute paths, because Halo does not resolve `./` from the experiment directory.
 
 A rank sweep against the base model (with the AG News templates, about 90 seconds of GPU time per rank on the H100):

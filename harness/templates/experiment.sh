@@ -14,19 +14,32 @@ dir="${PH_EXP_DIR:-$PWD}"
 ranks=()
 score_args=()
 for a in "$@"; do
-  if [[ $a =~ ^[0-9]+$ ]]; then ranks+=("$((10#$a))"); else score_args+=("$a"); fi
+  if [[ $a =~ ^[0-9]+$ ]]; then
+    ranks+=("$((10#$a))")
+  elif [[ $a == ?*=?* && $a != -* ]]; then
+    score_args+=("$a")
+  else
+    # Checked before any work: an argument score.py rejects would otherwise fail the job after
+    # every adapter had trained.
+    echo "experiment.sh: unknown argument '$a'; usage: experiment.sh [RANK ...] [NAME=ADAPTER_DIR ...]" >&2
+    exit 2
+  fi
 done
 absolute=(-e "s#\./data/#$dir/data/#g")
 
 mkdir -p data
 python prep_agnews.py data 4000 500
+# The experiment directory on the GPU box outlives a job, and Halo refuses an output_dir that
+# already exists, so a retry clears what the earlier attempt wrote.
 if [ ${#ranks[@]} -eq 0 ]; then
   sed "${absolute[@]}" -e "s#^output_dir: \./#output_dir: $dir/#" config.yaml > config.abs.yaml
+  rm -rf out
   halo launch sft config.abs.yaml
 fi
 for r in ${ranks[@]+"${ranks[@]}"}; do
   sed "${absolute[@]}" -e "s#^lora_r: .*#lora_r: $r#" -e "s#^lora_alpha: .*#lora_alpha: $((2 * r))#" \
     -e "s#^output_dir: .*#output_dir: $dir/out/r$r#" config.yaml > "config.r$r.yaml"
+  rm -rf "out/r$r"
   halo launch sft "config.r$r.yaml"
   # The last checkpoint, whatever max_steps the agent set.
   last="$(ls -d "out/r$r"/checkpoint-* | sort -V | tail -n 1)"
