@@ -6,12 +6,16 @@ import subprocess
 TEMPLATES = pathlib.Path(__file__).parent / "templates"
 
 # Stand-ins for the Halo image's python and halo: they log their arguments, and halo keeps a copy
-# of the config it was given and creates output_dir the way a real run does.
+# of the config it was given and writes a checkpoint under its output_dir the way a real run does.
 FAKE_PYTHON = '#!/usr/bin/env bash\necho "python $*" >> "$CALLS"\nif [ "$1" = score.py ]; then echo "{}"; fi\n'
-FAKE_HALO = '#!/usr/bin/env bash\necho "halo $*" >> "$CALLS"\ncp "$3" "$CALLS.config"\nmkdir -p out\n'
+FAKE_HALO = """#!/usr/bin/env bash
+echo "halo $*" >> "$CALLS"
+cp "$3" "$CALLS.$3"
+mkdir -p "$(sed -n 's/^output_dir: //p' "$3")/checkpoint-80"
+"""
 
 
-def test_experiment_script_gives_halo_absolute_paths(tmp_path):
+def _experiment(tmp_path, *args):
     exp, bin_dir, calls = tmp_path / "exp" / "E1", tmp_path / "bin", tmp_path / "calls"
     exp.mkdir(parents=True)
     bin_dir.mkdir()
@@ -22,10 +26,14 @@ def test_experiment_script_gives_halo_absolute_paths(tmp_path):
         (bin_dir / name).chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CALLS": str(calls),
            "PH_EXP_DIR": str(exp)}
+    subprocess.run(["bash", "experiment.sh", *args], cwd=exp, env=env, check=True)
+    return exp, calls
 
-    subprocess.run(["bash", "experiment.sh", "r8=out/checkpoint-80"], cwd=exp, env=env, check=True)
 
-    config = (tmp_path / "calls.config").read_text()
+def test_experiment_script_gives_halo_absolute_paths(tmp_path):
+    exp, calls = _experiment(tmp_path, "r8=out/checkpoint-80")
+
+    config = (tmp_path / "calls.config.abs.yaml").read_text()
     assert f"- {exp}/data/train.jsonl" in config and f"output_dir: {exp}/out" in config
     assert "./data/train.jsonl" in (exp / "config.yaml").read_text()  # the hashed input stays as written
     assert calls.read_text().splitlines() == [
@@ -34,3 +42,19 @@ def test_experiment_script_gives_halo_absolute_paths(tmp_path):
         "python score.py data/heldout.jsonl r8=out/checkpoint-80",
     ]
     assert (exp / "out" / "score.json").read_text().strip() == "{}"
+
+
+def test_experiment_script_sweeps_ranks_in_one_job(tmp_path):
+    exp, calls = _experiment(tmp_path, "4", "16", "r8=../E0/out/r8/checkpoint-80")
+
+    config = (tmp_path / "calls.config.r16.yaml").read_text()
+    assert "lora_r: 16\n" in config and "lora_alpha: 32\n" in config
+    assert f"output_dir: {exp}/out/r16\n" in config and f"- {exp}/data/train.jsonl" in config
+    assert calls.read_text().splitlines() == [
+        "python prep_agnews.py data 4000 500",
+        "halo launch sft config.r4.yaml",
+        "halo launch sft config.r16.yaml",
+        ("python score.py data/heldout.jsonl r8=../E0/out/r8/checkpoint-80 r4=out/r4/checkpoint-80 "
+         "r16=out/r16/checkpoint-80"),
+    ]
+    assert (exp / "out" / "score.json").exists()

@@ -38,29 +38,31 @@ You run the approved plan in `/work/plan.json`. The run is complete only when `p
 
 Data prep, training and scoring all need the GPU box's Halo image, so they run as one `ph gpu` job per experiment: `experiment.sh` runs all three. A retry is a second job.
 
-Edit only `lora_r`, `lora_alpha` and sample counts in `config.yaml`, and leave its `./` paths as they are: `experiment.sh` gives Halo a copy with absolute paths, because Halo does not resolve `./` from the experiment directory.
+`bash experiment.sh [RANK ...] [NAME=ADAPTER_DIR ...]` prepares the data once, trains one LoRA adapter per RANK into `out/r<RANK>/` (with `lora_alpha` = 2 × RANK), then scores the base model, every adapter it trained and each `NAME=ADAPTER_DIR` in one pass. The scores go into `out/score.json`, keyed `base`, `r<RANK>` and `NAME`, each with `exact` and `lenient`. Put a whole rank sweep in one job: one prep and one scoring pass cost far less GPU time than a job per rank.
 
-With the AG News templates, LoRA r=8 against the base model (about 90 seconds of GPU time on the H100):
+In `config.yaml`, change other training settings only if the plan calls for it, and leave its `./` paths as they are. `experiment.sh` gives Halo copies with absolute paths, because Halo does not resolve `./` from the experiment directory.
+
+A rank sweep against the base model (with the AG News templates, about 90 seconds of GPU time per rank on the H100):
 
 ```bash
 mkdir -p /work/exp/E1 && cp /work/templates/* /work/exp/E1/
-ph gpu E1 -- bash -lc 'bash experiment.sh r8=out/checkpoint-80'
+ph gpu E1 -- bash -lc 'bash experiment.sh 4 16 64'
 ```
 
-`out/score.json` holds `base` and `r8`, each with `exact` and `lenient`. Record both metrics from it, with the base model as the baseline:
+Record one metric per rank and measure, named `<measures>_r<rank>`, with the base model as the baseline. `ph finish` accepts `[E1:exact_match_r16]` as citing the plan's `exact_match`:
 
 ```bash
-ph metric E1 exact_match <r8.exact> --from out/score.json --baseline <base.exact>
-ph metric E1 lenient_match <r8.lenient> --from out/score.json --baseline <base.lenient>
+ph metric E1 exact_match_r16 <r16.exact> --from out/score.json --baseline <base.exact>
+ph metric E1 lenient_match_r16 <r16.lenient> --from out/score.json --baseline <base.lenient>
 ```
 
-LoRA r=64 against r=8: copy the templates into `/work/exp/E2/`, set `lora_r: 64` and `lora_alpha: 128` in its `config.yaml`, and run it after E1, because it scores E1's adapter, which stays on the GPU box:
+To compare against an adapter from an earlier experiment, name it as an argument. It stays on the GPU box, so run this after E1. LoRA r=64 against E1's r=8:
 
 ```bash
-ph gpu E2 -- bash -lc 'bash experiment.sh r64=out/checkpoint-80 r8=../E1/out/checkpoint-80'
+ph gpu E2 -- bash -lc 'bash experiment.sh 64 r8=../E1/out/r8/checkpoint-80'
 ```
 
-Record E2's metrics with `r64` as the value and `r8` as the baseline.
+Record E2's metrics as `exact_match_r64` and `lenient_match_r64`, with `r8` as the baseline.
 
 ## Citations
 
@@ -89,4 +91,4 @@ Record E2's metrics with `r64` as the value and `r8` as the baseline.
 6. Every paragraph of `report.md` with a decimal number or a percentage has a citation.
 7. Every `[S#]` in `report.md` is a paper you opened: you read `/work/papers/S#.md` or ran `ph sources S#`.
 8. Every quoted passage followed by `[S#]` appears word for word in that paper.
-9. Each verdict that is not `inconclusive` cites `[E#:<measures>]`: the metric the plan names, for an experiment the plan assigns to that hypothesis.
+9. Each verdict that is not `inconclusive` cites `[E#:<measures>]` or a per-rank form such as `[E#:<measures>_r16]`: the metric the plan names, for an experiment the plan assigns to that hypothesis.
