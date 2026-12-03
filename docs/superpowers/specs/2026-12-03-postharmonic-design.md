@@ -65,7 +65,14 @@ postharmonic-web ──poll──▶ Caddy (basic auth, except /api/webhooks/*) 
      └──── webhooks ─▶ api ◀──────┘
 ```
 
-The web app polls every 2 seconds while a project is mapping, planning or running. Background work (mapping, planning, run polling) runs as asyncio tasks inside the API process, with one uvicorn worker, so nothing settles twice. On startup the API resumes polling every project in `running`, because a run's state lives in its VM.
+The web app polls every 2 seconds while a project is mapping, planning or running.
+
+Background work runs as durable workflows on DBOS Transact (`dbos` 3.7.0, MIT), checkpointed in the same Postgres database under DBOS's own `dbos` schema. `DBOS.launch()` and `DBOS.destroy()` run in the FastAPI lifespan, with one uvicorn worker. On launch DBOS re-runs every pending workflow from its last completed step, so an API restart mid-run resumes the run instead of losing it.
+
+- `prepare_project(project_id)`: map, then plan. Each Keenable and Verda call is a step.
+- `run_project(run_id)`, started on approve with the run id as its workflow id, so a double approve returns the existing workflow: launch the VM (step), then loop a `poll` step that reads both logs for up to 30 seconds and returns the new offsets and whether `done` arrived, then `settle` (step), `stop_vm` (step) and `create_monitor` (step). The loop ends on `done` or the 25-minute cap.
+
+Workflow functions hold no I/O, clock reads or randomness; all of that lives in steps. Every step is safe to re-run: events are inserted on a unique `(run_id, seq)`, the ledger charge is unique per run, and CREEM's consume carries the run's idempotency key. Use `await DBOS.sleep_async(...)` inside async workflows; the blocking `DBOS.sleep` raises inside an event loop.
 
 There are no user accounts. One demo account owns every project and one CREEM customer, whose id is created in the CREEM spike and kept in settings.
 
@@ -190,6 +197,7 @@ Component sources, all checked against a public repo:
 Each spike's script is kept as that integration's smoke test.
 
 Harness and API lane:
+0. DBOS inside the FastAPI app: an async workflow with two steps and a `sleep_async`, killed mid-sleep and resumed on restart. No end-to-end async example exists in DBOS's docs, so this goes first and takes 20 minutes at most; if it fails, background work falls back to asyncio tasks with the same idempotent steps.
 1. CREEM test mode: checkout, webhook, then credits grant, consume and balance for the demo customer. Decides whether the ledger mirrors CREEM or stays local.
 2. Boat: fork a VM, upload a file through the command API, run `claude -p` detached as a non-root user, read a file from a byte offset.
 3. Verda Inference and Keenable: a structured plan from Kimi at low reasoning effort, and 8 concurrent fetches with `content.prompt`, both timed.
