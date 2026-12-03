@@ -204,7 +204,10 @@ def gpu(exp_id: str, cmd: list[str]) -> int:
     with open(_work() / log_rel, "w") as log:
         tar = subprocess.Popen(["tar", "-C", str(exp_dir), "--exclude=./out", "--exclude=./run-J*",
                                 "--exclude=./gpu-J*", "-cf", "-", "."], stdout=subprocess.PIPE)
-        code = subprocess.call([*ssh, f"run {run_id} {exp_id} {left} -- {command}"],
+        # A parallel track asks for part of a GPU, so tracks' jobs run side by side.
+        shares = os.environ.get("PH_GPU_SHARES", "")
+        limits = f"{left}:{shares}" if shares.isdigit() and int(shares) > 0 else str(left)
+        code = subprocess.call([*ssh, f"run {run_id} {exp_id} {limits} -- {command}"],
                                stdin=tar.stdout, stdout=log, stderr=subprocess.STDOUT)
         tar.stdout.close()
         tar.wait()

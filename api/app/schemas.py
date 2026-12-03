@@ -86,6 +86,21 @@ class RunExperiment(BaseModel):
     metrics: list[Metric] = []
 
 
+class RunTrack(BaseModel):
+    """One parallel track: its own sandbox VM and agent, testing its own hypotheses."""
+
+    id: str  # T1, T2, ...
+    hypothesis_ids: list[str]
+    status: RunStatus
+    started_at: datetime
+    ended_at: datetime | None = None
+    gpu_seconds: float = 0
+    gpu_budget_seconds: int = 0
+    web_calls: int = 0
+    experiments: list[RunExperiment] = []
+    failure: str | None = None
+
+
 class Run(BaseModel):
     status: RunStatus
     started_at: datetime
@@ -97,6 +112,7 @@ class Run(BaseModel):
     credits_reserved: int
     credits_charged: int | None = None
     experiments: list[RunExperiment] = []
+    tracks: list[RunTrack] = []  # empty when the run is a single sandbox
 
 
 class HypothesisVerdict(BaseModel):
@@ -203,6 +219,7 @@ class Event(BaseModel):
     name: str | None = None
     value: float | None = None
     gpu_seconds: float | None = None
+    track: str | None = None  # which parallel track's sandbox the event came from
 
 
 class LedgerEntry(BaseModel):

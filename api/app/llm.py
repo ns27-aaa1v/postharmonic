@@ -112,7 +112,9 @@ and terms, and measures support_share_trend (slope of the support share per year
 support_share_change (latest minus first) or support_share_latest. At most 30 web searches per run.
 Give it est_gpu_minutes 1; it uses none.
 Write `intent` in at most two sentences: the question, and which measured result answers it.
-Write 1-3 hypotheses of one or two sentences each, and 2-3 experiments.
+Write 1-3 hypotheses of one or two sentences each, and 2-3 experiments. Each hypothesis runs
+in its own sandbox, in parallel with the others, so a hypothesis needs its own experiments,
+baseline included, and prefer 2-3 independent hypotheses when the question allows.
 Cite sources by id, one per bracket, e.g. [S1] [S2], and only ids given.
 `measures` is exactly exact_match or lenient_match for LoRA, or one of the simulation or Time Machine measures above.
 est_gpu_minutes is an honest estimate."""

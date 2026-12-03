@@ -45,6 +45,8 @@ NODES_FILE = pathlib.Path(os.environ.get("PH_NODES_FILE", "/opt/ph/nodes"))
 SRUN = os.environ.get("PH_SRUN", "srun")
 DOCKER = os.environ.get("PH_DOCKER", "docker")
 SHARDS_PER_GPU = 4
+# run's third argument: TIMEOUT, or TIMEOUT:SHARES when a parallel track asks for part of a GPU.
+RUN_LIMITS = re.compile(r"^\d+(:[1-9]\d?)?$")
 PUT_CAP_BYTES = int(os.environ.get("PH_PUT_CAP_BYTES", str(200 * 1024 * 1024)))
 MAX_JOB_TIMEOUT = 3600
 SAFE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -66,7 +68,7 @@ def _parse(raw: str):
         return args if len(args) >= 4 and args[2] == "--" else None
     if len(args) < 3 or verb not in ("run", "fetch", "put", "get") or not (SAFE.match(args[1]) and SAFE.match(args[2])):
         return None
-    if verb == "run" and not (len(args) >= 6 and args[3].isdigit() and args[4] == "--"):
+    if verb == "run" and not (len(args) >= 6 and RUN_LIMITS.match(args[3]) and args[4] == "--"):
         return None
     if verb in ("fetch", "put", "get") and len(args) != 3:
         return None
@@ -186,15 +188,18 @@ def _unpack(d: pathlib.Path) -> None:
 
 
 def _run(args) -> int:
-    run_id, exp_id, timeout, cmd = args[1], args[2], int(args[3]), args[5:]
+    timeout_s, _, shares = args[3].partition(":")
+    run_id, exp_id, timeout, cmd = args[1], args[2], int(timeout_s), args[5:]
     d = DATA / "exp" / run_id / exp_id
     _unpack(d)
-    # The single-track path: every GPU of one node, queued behind (and blocking) share jobs.
+    # Without shares, every GPU of one node, queued behind (and blocking) share jobs. Parallel
+    # tracks ask for shares, so their jobs pack onto the GPUs side by side.
     # The H100 test ran Halo from /workspace with absolute paths; PH_EXP_DIR lets a command
     # fall back to that form if a relative config path fails from the experiment dir.
     spec = {"name": f"ph-{run_id}-{exp_id}", "timeout": timeout, "workdir": str(d), "cmd": cmd,
             "mounts": ["-v", "/data:/data"], "env": []}
-    return _srun(spec["name"], (_gpu_count() or 1) * SHARDS_PER_GPU, timeout, spec)
+    whole = (_gpu_count() or 1) * SHARDS_PER_GPU
+    return _srun(spec["name"], min(int(shares), whole) if shares else whole, timeout, spec)
 
 
 def _job(args) -> int:

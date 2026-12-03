@@ -34,6 +34,7 @@ from app.schemas import (
     ProjectSummary,
     Run,
     RunExperiment,
+    RunTrack,
     Shortfall,
     Watch,
     WatchHit,
@@ -69,9 +70,35 @@ def _row(s: Session, project_id: str) -> ProjectRow:
     return row
 
 
+def main_run(s: Session, project_id: str) -> RunRow | None:
+    """The project's run; with parallel tracks, the parent of the tracks' runs."""
+    return s.scalar(
+        select(RunRow).where(RunRow.project_id == project_id, RunRow.parent_id.is_(None))
+    )
+
+
+def _tracks(s: Session, run: RunRow) -> list[RunTrack]:
+    rows = s.scalars(select(RunRow).where(RunRow.parent_id == run.id).order_by(RunRow.id))
+    return [
+        RunTrack(
+            id=t.track,
+            hypothesis_ids=t.hypothesis_ids or [],
+            status=t.status,
+            started_at=t.started_at,
+            ended_at=t.ended_at,
+            gpu_seconds=t.gpu_seconds,
+            gpu_budget_seconds=t.gpu_budget_seconds,
+            web_calls=t.web_calls,
+            experiments=[RunExperiment.model_validate(x) for x in (t.experiments or [])],
+            failure=t.failure,
+        )
+        for t in rows
+    ]
+
+
 def _project_out(s: Session, row: ProjectRow) -> Project:
     st = get_settings()
-    run = s.scalar(select(RunRow).where(RunRow.project_id == row.id))
+    run = main_run(s, row.id)
     hits = list(s.scalars(select(WatchHitRow).where(WatchHitRow.project_id == row.id)))
     run_out = None
     if run is not None:
@@ -90,6 +117,7 @@ def _project_out(s: Session, row: ProjectRow) -> Project:
             credits_reserved=run.credits_reserved,
             credits_charged=run.credits_charged,
             experiments=[RunExperiment.model_validate(x) for x in (run.experiments or [])],
+            tracks=_tracks(s, run),
         )
     return Project(
         id=row.id,
@@ -200,7 +228,7 @@ async def approve_project(project_id: str) -> Project:
         running = s.scalar(
             select(func.count())
             .select_from(RunRow)
-            .where(RunRow.status.in_(("starting", "running")))
+            .where(RunRow.status.in_(("starting", "running")), RunRow.parent_id.is_(None))
         )
         if running >= MAX_CONCURRENT_RUNS:
             raise HTTPException(409, f"{running} runs are in progress; try again when one ends")
@@ -246,6 +274,9 @@ def list_events(project_id: str, after: int = 0) -> list[Event]:
         return [e for e in fixtures.EVENTS if e.seq > after]
     with Session(get_engine()) as s:
         _row(s, project_id)
+        track_of = dict(
+            s.execute(select(RunRow.id, RunRow.track).where(RunRow.project_id == project_id)).all()
+        )
         rows = s.scalars(
             select(EventRow)
             .join(RunRow, RunRow.id == EventRow.run_id)
@@ -268,6 +299,7 @@ def list_events(project_id: str, after: int = 0) -> list[Event]:
                     name=p.get("name"),
                     value=p.get("value") if isinstance(p.get("value"), int | float) else None,
                     gpu_seconds=p.get("gpu_seconds"),
+                    track=track_of.get(r.run_id),
                 )
             )
         return out
@@ -283,13 +315,16 @@ def get_graph(project_id: str) -> Graph:
         return graph.build(project, events, [])
     with Session(get_engine()) as s:
         project = _project_out(s, _row(s, project_id))
-        run = s.scalar(select(RunRow).where(RunRow.project_id == project_id))
+        run = main_run(s, project_id)
         if run is None:
             return graph.build(project, [], [])
-        rows = s.scalars(select(EventRow).where(EventRow.run_id == run.id).order_by(EventRow.id))
+        runs = s.scalars(select(RunRow).where(RunRow.project_id == project_id)).all()
+        rows = s.scalars(
+            select(EventRow).where(EventRow.run_id.in_([r.id for r in runs])).order_by(EventRow.id)
+        )
         events = [{**r.payload, "ts": r.ts} for r in rows]
         found = graph.read_artifacts(get_settings().artifacts_dir, run.id)
-        return graph.build(project, events, found, web_calls=run.web_calls)
+        return graph.build(project, events, found, web_calls=sum(r.web_calls for r in runs))
 
 
 @router.post("/projects/{project_id}/watch/check")
@@ -419,8 +454,14 @@ async def get_desktop(project_id: str) -> DesktopOut:
         return DesktopOut(url="about:blank")
     with Session(get_engine()) as s:
         _row(s, project_id)
-        run = s.scalar(select(RunRow).where(RunRow.project_id == project_id))
-        sid = run.sandbox_id if run and run.status in ("starting", "running") else None
+        live = s.scalars(
+            select(RunRow).where(
+                RunRow.project_id == project_id,
+                RunRow.status.in_(("starting", "running")),
+                RunRow.sandbox_id.is_not(None),
+            )
+        ).all()
+        sid = live[0].sandbox_id if live else None  # with tracks, the first live track's VM
     url = await boat.desktop_url(sid) if sid else None
     if not url:
         raise HTTPException(404, "no live desktop for this project")

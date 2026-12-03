@@ -81,7 +81,9 @@ async def create_listing(project_id: str, body: ListingCreate) -> Listing:
         project = s.get(ProjectRow, project_id)
         if project is None:
             raise HTTPException(404, f"no project {project_id}")
-        run = s.scalar(select(RunRow).where(RunRow.project_id == project_id))
+        run = s.scalar(
+            select(RunRow).where(RunRow.project_id == project_id, RunRow.parent_id.is_(None))
+        )
         if run is None or run.status != "done":
             raise HTTPException(409, "only a finished run's models can be listed")
         question, metrics, run_id = project.question, _metrics(project, body.experiment_id), run.id

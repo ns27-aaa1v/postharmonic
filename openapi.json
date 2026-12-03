@@ -964,6 +964,17 @@
        }
       ],
       "title": "Gpu Seconds"
+     },
+     "track": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Track"
      }
     },
     "type": "object",
@@ -2200,6 +2211,14 @@
       "type": "array",
       "title": "Experiments",
       "default": []
+     },
+     "tracks": {
+      "items": {
+       "$ref": "#/components/schemas/RunTrack"
+      },
+      "type": "array",
+      "title": "Tracks",
+      "default": []
      }
     },
     "type": "object",
@@ -2247,6 +2266,91 @@
      "status"
     ],
     "title": "RunExperiment"
+   },
+   "RunTrack": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "hypothesis_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Hypothesis Ids"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "starting",
+       "running",
+       "done",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Started At"
+     },
+     "ended_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ended At"
+     },
+     "gpu_seconds": {
+      "type": "number",
+      "title": "Gpu Seconds",
+      "default": 0
+     },
+     "gpu_budget_seconds": {
+      "type": "integer",
+      "title": "Gpu Budget Seconds",
+      "default": 0
+     },
+     "web_calls": {
+      "type": "integer",
+      "title": "Web Calls",
+      "default": 0
+     },
+     "experiments": {
+      "items": {
+       "$ref": "#/components/schemas/RunExperiment"
+      },
+      "type": "array",
+      "title": "Experiments",
+      "default": []
+     },
+     "failure": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Failure"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "hypothesis_ids",
+     "status",
+     "started_at"
+    ],
+    "title": "RunTrack",
+    "description": "One parallel track: its own sandbox VM and agent, testing its own hypotheses."
    },
    "SandboxSummary": {
     "properties": {

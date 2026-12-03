@@ -34,7 +34,7 @@ def finished_experiments(jobs: list[dict]) -> list[str]:
 
 
 def collect_run(
-    host: str, private_key: str, run_id: str, jobs: list[dict], root: str
+    host: str, private_key: str, run_id: str, jobs: list[dict], root: str, dest: str | None = None
 ) -> list[dict]:
     """Copies every finished experiment's out/; returns one artifact.json per experiment copied."""
     exps = finished_experiments(jobs)
@@ -49,9 +49,8 @@ def collect_run(
         os.chmod(key, 0o600)
         for exp in exps:
             try:
-                out.append(
-                    mod.collect(target, str(key), "model", run_id, exp, Path(root) / run_id / exp)
-                )
+                where = Path(root) / (dest or run_id) / exp
+                out.append(mod.collect(target, str(key), "model", run_id, exp, where))
             except mod.CollectError as e:
                 out.append({"kind": "model", "run": run_id, "name": exp, "error": str(e)[:300]})
     return out

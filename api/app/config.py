@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     artifacts_dir: str = "/srv/artifacts"  # model outputs copied from the GPU box after each run
 
     run_cap_seconds: int = 25 * 60
+    # A plan with 2+ hypotheses runs one sandbox per hypothesis, at once, up to this many;
+    # 1 keeps every run in a single sandbox.
+    max_tracks: int = 3
+    gpu_shares: int = 4  # quarter-GPU Slurm shards on the GPU box (one H200: 4)
     stall_seconds: int = 5 * 60
     pricing: Pricing = Field(default_factory=Pricing)
 

@@ -5,7 +5,7 @@ on disk), never from an LLM, so every number in a summary was measured.
   project ─cites─ source        project ─asks─▶ hypothesis ─tested_by─▶ experiment
   project ─runs─▶ sandbox ─runs─▶ experiment ─ran─▶ job ─produced─▶ artifact
 
-Today a run is one sandbox, "T1"; multi-track runs add one sandbox node per track.
+A single-sandbox run is "T1"; a run with parallel tracks has one sandbox node per track.
 """
 
 import json
@@ -206,8 +206,19 @@ def build(
     for t in trainings:
         by_exp.setdefault(t.experiment_id, []).append(t)
     best = {m.experiment_id: m for m in _best(trainings)}
-    sandbox_id = f"sandbox:{TRACK}"
     planned = {e.id: e for e in (plan.experiments if plan else [])}
+    # (track id, its run or track record, its experiment ids or None for all)
+    if run and run.tracks:
+        groups = [
+            (t.id, t, {e for e, pe in planned.items() if pe.hypothesis_id in t.hypothesis_ids})
+            for t in run.tracks
+        ]
+    else:
+        groups = [(TRACK, run, None)] if run else []
+
+    def owner(eid: str) -> str:
+        return next((tid for tid, _, ids in groups if ids is None or eid in ids), TRACK)
+
     for eid in list(planned) + [e for e in by_exp if e not in planned]:
         pe, rx, ts = planned.get(eid), run_exps.get(eid), by_exp.get(eid, [])
         status = rx.status if rx else ("pending" if not ts else ts[-1].status)
@@ -233,7 +244,7 @@ def build(
         if pe:
             edges.append(GraphEdge(source=pe.hypothesis_id, target=eid, kind="tested_by"))
         if run:
-            edges.append(GraphEdge(source=sandbox_id, target=eid, kind="runs"))
+            edges.append(GraphEdge(source=f"sandbox:{owner(eid)}", target=eid, kind="runs"))
         for t in ts:
             nodes.append(
                 GraphNode(
@@ -264,68 +275,85 @@ def build(
         edges.append(GraphEdge(source=src, target=f"artifact:{a.experiment_id}", kind="produced"))
 
     sandboxes = []
-    if run:
-        started, ended = _aware(run.started_at), _aware(run.ended_at)
+    for pos, (tid, rec, ids) in enumerate(groups):
+
+        def mine(eid: str, ids=ids) -> bool:
+            return ids is None or eid in ids
+
+        sandbox_id = f"sandbox:{tid}"
+        my_trainings = [t for t in trainings if mine(t.experiment_id)]
+        my_best = [m for m in best.values() if mine(m.experiment_id)]
+        my_artifacts = [a for a in artifacts if mine(a.experiment_id)]
+        my_exps = [x for x in run_exps.values() if mine(x.id)]
+        hyps = getattr(rec, "hypothesis_ids", [])
+        my_verdicts = [v for v in verdicts.values() if ids is None or v.id in hyps]
+        started, ended = _aware(rec.started_at), _aware(rec.ended_at)
         duration = ((ended or datetime.now(UTC)) - started).total_seconds()
-        done = [t for t in trainings if t.status == "done"]
-        failed = [t for t in trainings if t.status == "failed"]
+        done = [t for t in my_trainings if t.status == "done"]
+        failed = [t for t in my_trainings if t.status == "failed"]
         counts: dict[str, int] = {}
-        for v in verdicts.values():
+        for v in my_verdicts:
             counts[v.verdict] = counts.get(v.verdict, 0) + 1
-        exps_done = sum(1 for x in run_exps.values() if x.status == "done")
+        exps_done = sum(1 for x in my_exps if x.status == "done")
+        calls = rec.web_calls if ids is not None else web_calls
         text = (
-            f"{TRACK} {run.status} after {_dur(duration)}: {len(trainings)} GPU jobs "
+            f"{tid} {rec.status} after {_dur(duration)}: {len(my_trainings)} GPU jobs "
             f"({len(done)} ok, {len(failed)} failed), "
-            f"{run.gpu_seconds / 60:.1f} of {run.gpu_budget_seconds / 60:.0f} GPU-min"
+            f"{rec.gpu_seconds / 60:.1f} of {rec.gpu_budget_seconds / 60:.0f} GPU-min"
         )
+        if ids is not None and rec.hypothesis_ids:
+            text += f"; tests {', '.join(rec.hypothesis_ids)}"
         if counts:
             text += "; " + ", ".join(f"{n} {k}" for k, n in sorted(counts.items()))
-        top = max(best.values(), key=lambda m: abs(m.delta_pct or 0), default=None)
+        top = max(my_best, key=lambda m: abs(m.delta_pct or 0), default=None)
         if top is not None:
             text += f"; best {top.experiment_id} {_metric_text(top)}"
-        if artifacts:
-            text += f"; {len(artifacts)} model(s) saved"
+        if my_artifacts:
+            text += f"; {len(my_artifacts)} model(s) saved"
+        if ids is not None and rec.failure:
+            text += f"; {rec.failure[:120]}"
         sandboxes.append(
             SandboxSummary(
-                id=TRACK,
-                status=run.status,
+                id=tid,
+                status=rec.status,
                 started_at=started,
                 ended_at=ended,
                 duration_seconds=round(duration, 1),
-                gpu_seconds=run.gpu_seconds,
-                gpu_budget_seconds=run.gpu_budget_seconds,
-                jobs_total=len(trainings),
+                gpu_seconds=rec.gpu_seconds,
+                gpu_budget_seconds=rec.gpu_budget_seconds,
+                jobs_total=len(my_trainings),
                 jobs_done=len(done),
                 jobs_failed=len(failed),
-                experiments_total=len(planned) or len(by_exp),
+                experiments_total=(len(ids) if ids is not None else len(planned) or len(by_exp)),
                 experiments_done=exps_done,
-                web_calls=web_calls,
-                credits_reserved=run.credits_reserved,
-                credits_charged=run.credits_charged,
+                web_calls=calls,
+                # Credits are held and charged once for the whole run, not per track.
+                credits_reserved=run.credits_reserved if ids is None else 0,
+                credits_charged=run.credits_charged if ids is None else None,
                 verdicts=counts,
-                best=list(best.values()),
-                artifacts=len(artifacts),
+                best=my_best,
+                artifacts=len(my_artifacts),
                 summary=text,
             )
         )
         nodes.insert(
-            1,
+            1 + pos,
             GraphNode(
                 id=sandbox_id,
                 kind="sandbox",
-                label=f"Sandbox {TRACK}",
-                status=run.status,
+                label=f"Sandbox {tid}",
+                status=rec.status,
                 summary=text,
                 stats={
-                    "gpu_seconds": run.gpu_seconds,
-                    "gpu_budget_seconds": run.gpu_budget_seconds,
-                    "jobs": len(trainings),
-                    "web_calls": web_calls,
-                    "credits_charged": run.credits_charged,
+                    "gpu_seconds": rec.gpu_seconds,
+                    "gpu_budget_seconds": rec.gpu_budget_seconds,
+                    "jobs": len(my_trainings),
+                    "web_calls": calls,
+                    "credits_charged": run.credits_charged if ids is None else None,
                 },
             ),
         )
-        edges.insert(0, GraphEdge(source="project", target=sandbox_id, kind="runs"))
+        edges.insert(pos, GraphEdge(source="project", target=sandbox_id, kind="runs"))
 
     return Graph(
         project_id=project.id,
