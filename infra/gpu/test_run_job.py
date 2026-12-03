@@ -44,7 +44,7 @@ def mint(claims: dict, secret: bytes = SECRET) -> str:
 
 
 def _claims(**over):
-    return {"job": "J1", "run": "run-1", "exp": "E1", "dev": [0], "mem": 0.25, "timeout": 600,
+    return {"job": "J1", "run": "run-1", "exp": "E1", "shares": 1, "timeout": 600,
             "exp_at": time.time() + 600, **over}
 
 
@@ -62,7 +62,7 @@ def test_rejects_unknown_and_malformed_commands(tmp_path):
     for command in ["", "bash -c id", "fetch ../x E1", "fetch run-1 E1;id", "run run-1 E1 abc -- true",
                     "run run-1 E1 60 true", "run run-1 E1 60 --", "job tok", "job tok true",
                     "put run-1", "put ../x d", "put run-1 d extra",
-                    "get run-1", "get ../x d", "get run-1 .d"]:
+                    "get run-1", "get ../x d", "get run-1 .d", "queue x"]:
         assert _call(tmp_path, command).returncode == 2, command
     assert not (tmp_path / "data" / "exp").exists()
 
@@ -82,7 +82,7 @@ def test_valid_token_verifies(tmp_path, monkeypatch):
         monkeypatch.setenv(k, v)
     mod = _load()
     assert mod.verify_token(mint(_claims()))["job"] == "J1"
-    assert mod.verify_token(mint(_claims(dev=[2, 3], mem=1.0)))["dev"] == [2, 3]
+    assert mod.verify_token(mint(_claims(shares=16)))["shares"] == 16  # the 4 GPUs of the node
 
 
 def test_bad_tokens_are_refused(tmp_path, monkeypatch):
@@ -92,12 +92,10 @@ def test_bad_tokens_are_refused(tmp_path, monkeypatch):
     bad = [
         mint(_claims(), secret=b"other"),             # forged
         mint(_claims(exp_at=time.time() - 1)),        # expired
-        mint(_claims(dev=[4])),                       # outside the box's 4 GPUs
-        mint(_claims(dev=[])),
-        mint(_claims(dev=[0, 0])),
-        mint(_claims(dev=[True])),
-        mint(_claims(mem=0)),
-        mint(_claims(mem=1.5)),
+        mint(_claims(shares=17)),                     # more than the node's 16 shares, and only one node
+        mint(_claims(shares=0)),
+        mint(_claims(shares=True)),
+        mint(_claims(shares="1")),
         mint(_claims(timeout=99999)),
         mint(_claims(run="../x")),
         mint({k: v for k, v in _claims().items() if k != "job"}),
@@ -142,3 +140,57 @@ def test_get_returns_a_put_dataset_and_refuses_missing(tmp_path):
         assert tar.extractfile("./shard0.npz").read() == b"abc"
     assert _call(tmp_path, "get run-1 nope").returncode == 5
     assert not (tmp_path / "data" / "shared" / "run-1" / "nope").exists()
+
+
+def test_placement_packs_shares_then_takes_whole_nodes(tmp_path, monkeypatch):
+    for k, v in _env(tmp_path, "", PH_GPU_COUNT="8", PH_NODES="2").items():
+        monkeypatch.setenv(k, v)
+    mod = _load()
+    assert mod.placement(1) == ["--gres=shard:1", "--nodes=1", "--ntasks=1"]   # a quarter of one GPU
+    assert mod.placement(4) == ["--gres=shard:4", "--nodes=1", "--ntasks=1"]   # one whole GPU
+    assert mod.placement(32) == ["--gres=shard:32", "--nodes=1", "--ntasks=1"]  # the node's 8 GPUs
+    assert mod.placement(64) == ["--nodes=2", "--ntasks-per-node=1", "--exclusive"]
+    assert mod.placement(40) is None   # more than a node, not whole nodes
+    assert mod.placement(96) is None   # more nodes than the cluster has
+
+
+def _fake_srun(tmp_path):
+    log = tmp_path / "srun.args"
+    fake = tmp_path / "srun"
+    fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {log}\n")
+    fake.chmod(0o755)
+    return str(fake), log
+
+
+def test_job_queues_in_slurm_with_its_shares(tmp_path):
+    srun, log = _fake_srun(tmp_path)
+    res = _call(tmp_path, f"job {mint(_claims(shares=2))} -- python train.py", stdin=_tar({"train.py": b""}),
+                PH_SRUN=srun)
+    assert res.returncode == 0, res.stderr
+    args = log.read_text().splitlines()
+    assert "--gres=shard:2" in args and "--job-name=ph-run-1-E1-J1" in args and "--time=13" in args
+    spec = json.loads(args[args.index("--step") + 1])
+    assert spec["cmd"] == ["python", "train.py"]
+    assert "PH_MEM_FRACTION=0.5" in spec["env"] and f"{tmp_path}/data/shared/run-1:/data/shared/run-1:ro" in spec["mounts"]
+
+
+def test_legacy_run_takes_every_gpu_of_the_node(tmp_path):
+    srun, log = _fake_srun(tmp_path)
+    res = _call(tmp_path, "run run-1 E1 60 -- nvidia-smi", stdin=_tar({}), PH_SRUN=srun)
+    assert res.returncode == 0, res.stderr
+    assert "--gres=shard:16" in log.read_text().splitlines()
+
+
+def test_step_runs_the_container_on_the_allocated_gpu_and_cleans_up(tmp_path):
+    calls = tmp_path / "docker.calls"
+    docker = tmp_path / "docker"
+    docker.write_text(f"#!/bin/sh\necho \"$@\" >> {calls}\n")
+    docker.chmod(0o755)
+    spec = {"name": "ph-r-e-j", "timeout": 30, "workdir": "/data/exp/r/e", "cmd": ["echo", "hi"],
+            "mounts": [], "env": ["-e", "PH_MEM_FRACTION=0.25"]}
+    env = {**os.environ, "PH_DOCKER": str(docker), "CUDA_VISIBLE_DEVICES": "3", "SLURM_NNODES": "1"}
+    res = subprocess.run([sys.executable, str(RUN_JOB), "--step", json.dumps(spec)], env=env, capture_output=True)
+    assert res.returncode == 0, res.stderr
+    run_line, rm_line = calls.read_text().splitlines()
+    assert '--gpus "device=3"' in run_line and "PH_MEM_FRACTION=0.25" in run_line
+    assert rm_line == "rm -f ph-r-e-j"

@@ -69,16 +69,18 @@ Reached only as `ph@<GPU_HOST>`, whose `authorized_keys` line is `command="/opt/
 |---|---|---|---|
 | `run <run_id> <exp_id> <timeout_s> -- <cmd...>` | tar of the experiment directory, without `out/` | the job's stdout and stderr, streamed | the job's code; 124 on timeout; 2 on bad usage |
 | `fetch <run_id> <exp_id>` | nothing | tar of `/data/exp/<run_id>/<exp_id>/out/` | 0 |
-| `job <token> -- <cmd...>` (pivot, multi-track) | tar of the experiment directory | the job's output, streamed | the job's code; 124 on timeout; 3 if the token is refused |
+| `job <token> -- <cmd...>` (pivot, multi-track) | tar of the experiment directory | the job's output, streamed (after any wait in the Slurm queue) | the job's code; 124 on timeout; 3 if the token is refused |
 | `put <run_id> <name>` (pivot) | tar of a dataset, at most 200 MB | nothing | 0; 4 if it exists, escapes or is too big |
 | `get <run_id> <name>` (pivot) | nothing | tar of `/data/shared/<run_id>/<name>/` | 0; 5 if there is no such dataset |
+| `queue` (pivot) | nothing | one JSON line per ph job in Slurm: `{slurm_id, name: ph-<run>-<exp>[-<job>], state: pending \| running, gres, nodes, elapsed, where}` | 0 |
 
-- `job` runs without the global lock, pinned to the token's devices (`--gpus "device=…"`) with `PH_MEM_FRACTION`, `PH_JOB_ID`, `PH_RUN_ID` and `PH_SHARED` set. Mounts: its experiment directory (read-write), `/data/hf`, `/data/tmp`, `/data/cache` (read-only) and `/data/shared/<run_id>` (read-only). The job applies `torch.cuda.set_per_process_memory_fraction(float(os.environ["PH_MEM_FRACTION"]))` itself.
-- Job token: `<payload>.<sig>`. The payload is base64url (no padding) of JSON `{"job", "run", "exp", "dev": [int], "mem": 0–1, "timeout": ≤3600, "exp_at": unix}`. The sig is base64url HMAC-SHA256 of the payload string under `JOB_TOKEN_SECRET`, the same value as `/opt/ph/job.secret` on the box. The reference minting code is `mint()` in `infra/gpu/test_run_job.py`.
+- **Slurm places and queues every job** (`infra/gpu/slurm-setup.sh`; a Verda cluster's Slurm image at scale). A share is a quarter GPU, a Slurm `shard`: 1–3 shares pack onto one GPU, 4 is a whole GPU, up to 4 × GPUs per node on one node; more than a node takes whole nodes (`--exclusive`, a multiple of the node's shares), one container per node with `PH_NNODES`, `PH_NODE_RANK` and `PH_MASTER_ADDR` for `torchrun`. `run-job` never asks Slurm for `gres/gpu`: Slurm 23.11 does not keep it exclusive with `shard`. The API does not place jobs: it checks the run's quota and budget, then mints the token.
+- `job` runs in the Slurm allocation on its devices (`--gpus "device=$CUDA_VISIBLE_DEVICES"`) with `PH_MEM_FRACTION` (shares/4, at most 1), `PH_SHARES`, `PH_JOB_ID`, `PH_RUN_ID` and `PH_SHARED` set. Mounts: its experiment directory (read-write), `/data/hf`, `/data/tmp`, `/data/cache` (read-only) and `/data/shared/<run_id>` (read-only). The job applies `torch.cuda.set_per_process_memory_fraction(float(os.environ["PH_MEM_FRACTION"]))` itself.
+- Job token: `<payload>.<sig>`. The payload is base64url (no padding) of JSON `{"job", "run", "exp", "shares": int ≥ 1, "timeout": ≤3600, "exp_at": unix}`. The sig is base64url HMAC-SHA256 of the payload string under `JOB_TOKEN_SECRET`, the same value as `/opt/ph/job.secret` on the box. The reference minting code is `mint()` in `infra/gpu/test_run_job.py`.
 - `put` extracts with Python's `data` filter into a temporary directory and renames it into place, so a dataset is either complete or absent; datasets are immutable.
 - Listings: `infra/gpu/collect.py` (or its `collect()`) on the CPU host copies a model (`fetch`) or a dataset (`get`) to `/srv/artifacts/<listing_id>/artifact.tar` with `artifact.json {kind, run, name, size, sha256}`. It refuses past 500 MB and never leaves a partial file.
 - IDs match `[A-Za-z0-9_-]{1,64}`.
-- `run` unpacks into `/data/exp/<run_id>/<exp_id>/`, takes `/data/gpu.lock` (one job at a time), and runs `<cmd>` with that directory as the working directory inside `halo:hopper-1.3.0`, with `/data` mounted and `HF_HOME=/data/hf`.
+- `run` unpacks into `/data/exp/<run_id>/<exp_id>/`, queues in Slurm for every GPU of one node (it waits for share jobs and they wait for it), and runs `<cmd>` with that directory as the working directory inside `halo:hopper-1.3.0`, with `/data` mounted and `HF_HOME=/data/hf`.
 - The box holds the image, a warm `/data/hf` cache with `Qwen/Qwen3-0.6B` and `fancyzhx/ag_news`, the tokenized TinyStories slice in `/data/cache/tinystories/` (only with `PH_PREP_TINYSTORIES=1`), and one secret: `/opt/ph/job.secret`, readable only by `ph`, which can verify job tokens but grants nothing else.
 - Ready means `docker run --rm --gpus all halo:hopper-1.3.0 nvidia-smi` succeeds and the Halo smoke job from the runbook has passed.
 
@@ -262,7 +264,7 @@ In the VM, `/work/papers/S#.md` holds each paper's full text, and `ph sources` l
 | Limit | Value | Enforced by |
 |---|---|---|
 | GPU time | `gpu_budget_seconds` from the approved credits | `ph gpu`: the remaining budget is the remote `timeout` |
-| GPU jobs at once | 1 | `run-job` lock |
+| GPU jobs at once | 4 × GPUs (one per share); `run` takes a whole node | Slurm, through `run-job` |
 | CPU job time | 10 minutes | `ph run` |
 | Jobs per experiment | 3 | `ph run`, `ph gpu` |
 | Identical failing command | refused after 2 identical failures | `ph run`, `ph gpu` |

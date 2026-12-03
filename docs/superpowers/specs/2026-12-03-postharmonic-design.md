@@ -59,7 +59,7 @@ flowchart TB
 | Service | Role |
 |---|---|
 | Verda CPU | API, Postgres, web build, artifact store, public HTTPS for webhooks and the run gateway (`/api/runs/*`) |
-| Verda GPU pool | Starts with one warm GPU (4 shares, ¼ GPU each); the autoscaler boots more boxes of whatever type is in stock when the queue backs up. Shares are leased per job. Shared datasets and outputs |
+| Verda GPU pool | Slurm on one warm GPU (4 shares, ¼ GPU each); a Verda on-demand cluster (16+ GPUs, InfiniBand, same Slurm) for runs bigger than a node. Shares are leased per job. Shared datasets and outputs |
 | Verda Inference | Every control-plane LLM call, and the research agents when the user picks the platform model |
 | Boat | One VM per track: the agent researches, writes code, simulates and dispatches GPU jobs |
 | Agent harness | pi on OpenAI-compatible models (platform Verda models or the user's own), or Claude Code with the user's Claude key. Built-in web tools are off |
@@ -128,33 +128,27 @@ At approve the user sets a spawn allowance, by default 30% above the planned res
 
 Stretch: the coordinator may recommend stopping a track whose hypothesis is already settled.
 
-### GPU job scheduler
+### GPU jobs: Slurm places them, the API pays for them
 
-GPUs are leased per job, not per track, because an agent spends most of its time reading and writing code.
+GPUs are leased per job, not per track, because an agent spends most of its time reading and writing code. **Slurm does the placing and queueing** (decided 3 Dec, d22): the same scheduler runs on the one warm box (`infra/gpu/slurm-setup.sh`) and on a Verda on-demand cluster (its Slurm image, InfiniBand, shared volume), so going from one GPU to many nodes changes the pool, not the code.
 
-- Each H100 is 4 shares of 20 GB. Tables: `gpu_boxes (id, host, gpu_count, status)` and `gpu_shares (box_id, gpu_index, share_index, job_id | null)`.
-- Several jobs on one GPU each get a memory cap (`torch.cuda.set_per_process_memory_fraction(shares/4)`, set by the job entrypoint from `PH_MEM_FRACTION`), with CUDA MPS on the box. Compute is time-sliced. Templates train to a fixed token count, so results stay comparable on a shared GPU. MIG is used instead if the spike shows Verda allows it; the scheduler is the same.
+- **A share is a quarter GPU, a Slurm `shard`.** 1–3 shares pack onto one GPU; 4 is a whole GPU; up to all GPUs of a node on one node; more than a node takes whole nodes (`--exclusive`), one container per node with `PH_NNODES`, `PH_NODE_RANK` and `PH_MASTER_ADDR` for `torchrun`. Several jobs on one GPU each get a memory cap (`PH_MEM_FRACTION` = shares/4, applied by the job with `torch.cuda.set_per_process_memory_fraction`); compute is time-sliced. Templates train to a fixed token count, so results stay comparable on a shared GPU.
+- **Measured on the H200 (3 Dec):** four 1-share jobs run together; a 4-share job queues behind them and starts about 1 s after they finish; `run-job queue` shows Slurm's view for the run page's GPU grid.
 
 A job's life:
 
-1. `ph gpu --shares 2 --async <exp> -- cmd` calls `POST /api/runs/{run}/jobs`. The job is `queued`.
-2. A DBOS scheduler workflow, woken on every new or finished job, places queued jobs round-robin across tracks, within the run's `gpu_quota_shares`, best fit: 1 to 3 shares on one GPU, 4 or more on whole adjacent GPUs. The assignment is written in one transaction with `FOR UPDATE SKIP LOCKED`.
-3. The job becomes `assigned` with `{box, devices, mem_fraction, job_token}`; the token is an HMAC over `job_id:box:devices:expiry`. `ph` long-polls for it.
-4. `ph` ships the experiment over SSH to `run-job run <job_token>`. `run-job` verifies the token and runs `docker run --gpus '"device=N"' -e PH_MEM_FRACTION=...`. No valid token, no job.
-5. On exit `ph` reports the wall time; the API marks the job done and frees its shares. Token expiry and a stale-job sweep every 60 seconds free shares if a VM dies.
+1. `ph gpu --shares 2 --async <exp> -- cmd` calls `POST /api/runs/{run}/jobs`.
+2. The API checks the run's `gpu_quota_shares` (shares the run may hold at once) and its budget (402 if the run cannot pay for `shares × timeout`), then returns a job token: HMAC over `{job, run, exp, shares, timeout, exp_at}`. No placement logic in the API.
+3. `ph` ships the experiment over SSH to `run-job job <token>`. `run-job` verifies the token and calls `srun` with the shares; the call blocks while the job waits in Slurm's queue, then streams the output. No valid token, no job.
+4. On exit `ph` reports the wall time and the exit code; the API charges share-minutes. Slurm's time limit, the token's timeout and SSH hang-up end jobs whose VM died.
 
-The run's GPU budget is enforced here, centrally: the API refuses (402) to place a job the run cannot pay for.
+Fair share across tracks is Slurm's FIFO with backfill plus the per-run quota; the round-robin of the earlier design is dropped.
 
-The planner sets `gpu_quota_shares` (at most 16) with a reason, shown on the plan. Parallelism changes time, not price.
+Hardware: **start with one GPU, add more only when needed and available.** The warm box (on-demand H200 today) runs single-node Slurm with 4 shares.
 
-Hardware: **start with one GPU, add more only when they are needed and available.** At 11:32 Verda had no on-demand single H100 (docket c6). The pool therefore starts with the one warm box the infra lane gets (spot H100, or on-demand H200), registered in `gpu_boxes` as 4 shares. Each share is a quarter of that GPU's memory, whatever the GPU type.
-
-- **Scale up.** A `gpu_autoscaler` DBOS workflow watches the queue. When queued jobs have wanted more shares than are free for 60 seconds, it calls Verda's `get_availabilities()`. It then boots the first type in stock from a preference list (H100, H200, A100; on-demand before spot) with the same `infra/gpu/setup.sh` image and caches, and adds it to `gpu_boxes` once `run-job` answers. A booted box helps later jobs, not the one that triggered it, because boot and setup take minutes.
-- **Scale down.** A box with no job for 15 minutes is stopped and removed, except the first box, which stays warm until after the final.
-- **Caps.** At most 3 boxes at once, and a total spend cap in settings. Every box is stopped after the final.
-- **Spot preemption.** A spot box can be taken away. Its running jobs fail with `box_lost`, its shares are removed, and `ph` re-queues each job once.
-
-In production the same autoscaler runs with larger caps.
+- **Scale out = a Verda cluster.** `infra/gpu/cluster.py` lists cluster types and stock and boots one with a small shared volume (the API's default is 30 TB). The smallest are 16 GPUs: 16× H200 at $116/h, 16× B200 at $164.6/h (only the B200 was in stock at 14:45 on 3 Dec), the same per-GPU price as single boxes. Same `run-job` and image on the login node; the shared volume replaces `put`/`get` between nodes.
+- **When.** A cluster is for a run whose plan asks for more than a node (multi-node DDP) or a sweep wider than the warm box. It is booted for that run and deleted after it; at $116–165/h it never idles.
+- **Caps.** One cluster at a time and a total spend cap in settings. Everything is stopped after the final.
 
 ## Agent-agnostic research agent
 
@@ -368,7 +362,7 @@ React 19, Vite 8, TypeScript 6, TanStack Router and Query, Tailwind 4, the React
 | Lane | Owner | Owns |
 |---|---|---|
 | Web | Abhinav | `postharmonic-web`: every screen in the path, run lanes, board, GPU grid, market, credits and checkout return. Builds against fixtures |
-| Infra | Ashutosh | `postharmonic/infra`: CPU host, GPU pool (warm box, autoscaler boot script, MPS, caches, `run-job` with job tokens and shares), the Boat base snapshot with both harnesses and MuJoCo, the templates proven by hand, CREEM store, products and webhook, the Verda write-up |
+| Infra | Ashutosh | `postharmonic/infra`: CPU host, GPU pool (warm box with Slurm, cluster boot script, caches, `run-job` with job tokens and shares), the Boat base snapshot with both harnesses and MuJoCo, the templates proven by hand, CREEM store, products and webhook, the Verda write-up |
 | Harness and API | the team lead, with Claude | `postharmonic/api` and `postharmonic/harness`: models and fixtures first, then map, plan, approve, ledger, tracks and proposals, job scheduler, agent and LLM gateways, market, settle, monitors, webhooks, `BRIEF.md`, `ph`, adapters |
 
 ## Spikes (30 minutes each, scripts kept as smoke tests)
@@ -384,7 +378,7 @@ Harness and API lane:
 
 Infra lane:
 
-1. Verda: does the code pay for GPU and CPU instances; which GPU types are in stock on-demand and spot; boot-to-ready time for the autoscaler.
+1. Verda: does the code pay for GPU and CPU instances; which GPU types are in stock on-demand and spot; boot-to-ready time for a cluster.
 2. GPU box: `docker --gpus '"device=2"'` isolation; 4 small jobs on one GPU under MPS with memory fractions; is MIG allowed.
 3. The arch template: 10M params on TinyStories, val loss and time at a fixed token budget.
 4. MuJoCo Hopper rollouts per second in a Boat VM.
@@ -420,7 +414,7 @@ Infra lane:
 1. The coordinator's stop and rebalance.
 2. Automatic mid-run spawning (proposals are shown; only "Add track" spawns).
 3. Platform agents as default, if pi + Kimi is not reliable by 13:30: BYOK Claude becomes the default and platform agents ship as beta.
-4. The GPU autoscaler: the pool stays at the one warm box with 4 shares; same scheduler.
+4. The cluster: the pool stays at the one warm box with 4 shares; same Slurm and `run-job`.
 5. The sim track feeding another track (sim trains on its own data).
 6. The `posttrain` kind and Halo.
 7. CREEM license keys (the API issues its own token).
@@ -432,4 +426,4 @@ Never cut: two parallel tracks building a model from scratch on real GPUs; agent
 ## Out of scope
 
 - The Boat challenge. If the path is done by 15:30, timing parallel tracks against a sequential run would be the entry.
-- Accounts, teams, creator payouts, sharing, multiple GPU boxes at once (the pool supports them; the autoscaler is not built), Keenable SELECT and MCP, mobile layout.
+- Accounts, teams, creator payouts, sharing, clusters booted automatically from the queue (`cluster.py` is manual), Keenable SELECT and MCP, mobile layout.

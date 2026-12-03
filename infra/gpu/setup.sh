@@ -11,12 +11,15 @@ SOURCE=public.ecr.aws/whitecircle/halo:hopper-1.3.0
 here=$(dirname "$(readlink -f "$0")")
 pubkey=$(cat "$1")
 secret_file=${2:-}
-[ -f "$here/run-job" ] || { echo "run-job must sit next to setup.sh" >&2; exit 2; }
+[ -f "$here/run-job" ] && [ -f "$here/slurm-setup.sh" ] || { echo "run-job and slurm-setup.sh must sit next to setup.sh" >&2; exit 2; }
 
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 mkdir -p /data/hf /data/tmp /data/exp /data/shared /data/cache /opt/ph
-# run-job checks a job's device ids against this count.
+# run-job sizes jobs from this: GPUs per node, 4 shares each. One node here.
 nvidia-smi -L | wc -l > /opt/ph/gpu_count
+echo 1 > /opt/ph/nodes
+# Slurm queues and places every job (one node, each GPU as 4 shards).
+bash "$here/slurm-setup.sh"
 
 # 5-6 minutes on a fresh box: 14.6 GB compressed, 47 GB on disk.
 docker image inspect "$IMAGE" >/dev/null 2>&1 || { docker pull -q "$SOURCE" && docker tag "$SOURCE" "$IMAGE"; }
@@ -38,9 +41,8 @@ id ph >/dev/null 2>&1 || useradd -m -s /bin/bash ph
 # when UsePAM is off; "*" matches no password but is not locked.
 usermod -p '*' -aG docker ph
 install -m 755 "$here/run-job" /opt/ph/run-job
-# run-job runs as ph: it unpacks into /data/exp and takes /data/gpu.lock. The job containers run as root.
-touch /data/gpu.lock
-chown ph /data/exp /data/gpu.lock /data/shared
+# run-job runs as ph: it unpacks into /data/exp and submits through srun. The job containers run as root.
+chown ph /data/exp /data/shared
 chmod 755 /data/cache
 if [ -n "$secret_file" ]; then
   install -m 400 -o ph -g ph "$secret_file" /opt/ph/job.secret
