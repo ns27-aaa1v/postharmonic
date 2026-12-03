@@ -74,8 +74,8 @@ def _base(tmp_path, monkeypatch):
     ]))
     (tmp_path / "plan.json").write_text(json.dumps({
         "hypotheses": [{"id": "H1", "text": "x"}],
-        "experiments": [{"id": "E1", "hypothesis_id": "H1", "measures": "exact match"},
-                        {"id": "E2", "hypothesis_id": "H1", "measures": "exact match"}],
+        "experiments": [{"id": "E1", "hypothesis_id": "H1", "measures": "exact_match"},
+                        {"id": "E2", "hypothesis_id": "H1", "measures": "exact_match"}],
     }))
 
 
@@ -244,11 +244,18 @@ def test_finish_checks_quotes_against_the_paper(tmp_path, monkeypatch):
 
 def test_finish_requires_the_planned_metric_per_hypothesis(tmp_path, monkeypatch):
     plan = {"hypotheses": [{"id": "H1", "text": "x"}, {"id": "H2", "text": "y"}],
-            "experiments": [{"id": "E1", "hypothesis_id": "H1", "measures": "exact match"},
-                            {"id": "E2", "hypothesis_id": "H2", "measures": "exact match"}]}
+            "experiments": [{"id": "E1", "hypothesis_id": "H1", "measures": "exact_match"},
+                            {"id": "E2", "hypothesis_id": "H2", "measures": "exact_match"}]}
     results = _results()
     results["hypotheses"].append({"id": "H2", "verdict": "refuted", "evidence": "No gain [E1:exact_match]."})
     _measured(tmp_path, monkeypatch, results=results)
     (tmp_path / "plan.json").write_text(json.dumps(plan))
     problems = ph.check_results(tmp_path)
     assert any("H2" in p and "E2" in p for p in problems) and not any("H1" in p for p in problems)
+
+
+def test_finish_requires_the_metric_the_plan_names(tmp_path, monkeypatch):
+    results = _results(cite="[E1:lenient_match]")
+    _measured(tmp_path, monkeypatch, results=results)
+    ph.main(["metric", "E1", "lenient_match", "0.87", "--from", "out/score.json"])
+    assert any("H1" in p and "[E1:exact_match]" in p for p in ph.check_results(tmp_path))

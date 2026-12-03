@@ -412,12 +412,16 @@ def check_results(work: pathlib.Path) -> list[str]:
             if not h["evidence"].strip():
                 problems.append(f"hypothesis {hid} is inconclusive but gives no reason")
             continue
-        cited = {c.split(":")[0] for c in CITE_E.findall(h["evidence"])}
-        own = {e["id"] for e in plan.get("experiments", []) if e.get("hypothesis_id") == hid}
+        cited = set(CITE_E.findall(h["evidence"]))
+        # The plan's `measures` is a metric name (exact_match or lenient_match), so the citation
+        # a verdict needs is exactly [<experiment>:<measures>] for one of its experiments.
+        wanted = {f"{e['id']}:{e['measures']}" for e in plan.get("experiments", [])
+                  if e.get("hypothesis_id") == hid and e.get("measures")}
         if not cited:
             problems.append(f"hypothesis {hid} is {h['verdict']} but its evidence cites no [E#:metric]")
-        elif own and not cited & own:
-            problems.append(f"hypothesis {hid} must cite a metric of its planned experiment ({', '.join(sorted(own))})")
+        elif wanted and not cited & wanted:
+            problems.append(f"hypothesis {hid} must cite {' or '.join(f'[{w}]' for w in sorted(wanted))}, "
+                            "the metric its plan names")
 
     paragraphs = [p for p in FENCE.sub("", report).split("\n\n") if p.strip()]
     for i, para in enumerate(paragraphs):
