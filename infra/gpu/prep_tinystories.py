@@ -26,7 +26,8 @@ eot = tok.eos_token_id
 meta = {"tokenizer": "gpt2", "vocab_size": tok.vocab_size, "dtype": "uint16"}
 for split, hf_split in (("train", f"train[:{n_train}]"), ("val", "validation")):
     ds = load_dataset("roneneldan/TinyStories", split=hf_split)
-    ids = tok(ds["text"], add_special_tokens=False)["input_ids"]
+    # Newer `datasets` returns a Column for ds["text"]; the tokenizer accepts only a real list of str.
+    ids = tok([str(t) for t in ds["text"]], add_special_tokens=False)["input_ids"]
     flat = np.fromiter((t for seq in ids for t in (*seq, eot)), dtype=np.uint16)
     flat.tofile(out / f"{split}.bin")
     meta[f"{split}_tokens"] = int(flat.size)
