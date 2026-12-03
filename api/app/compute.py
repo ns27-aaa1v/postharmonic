@@ -19,7 +19,7 @@ from fastapi import APIRouter
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import ledger
+from app import ledger, pricing
 from app.config import get_settings
 from app.db import get_engine
 from app.models import RunRow
@@ -124,8 +124,9 @@ async def get_compute() -> Compute:
             .select_from(RunRow)
             .where(RunRow.status.in_(("starting", "running")), RunRow.sandbox_id.is_not(None))
         )
-    # The smallest run: one sandbox and one GPU minute, held with the usual margin.
-    min_run = p.base_credits + p.gpu_minute_credits
+    # The smallest run: one sandbox and one GPU minute, with the hold's margin, so "unlocked"
+    # means approve will not answer 402 for it.
+    min_run = pricing.reserve_credits(1)
     return Compute(
         offers=[
             ComputeOffer(

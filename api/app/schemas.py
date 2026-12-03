@@ -428,7 +428,7 @@ class Compute(BaseModel):
     offers: list[ComputeOffer]
     credit_cents: float | None  # euro cents per credit at the best pack
     available_credits: int
-    min_run_credits: int  # one sandbox and one GPU minute
+    min_run_credits: int  # what approve holds for one sandbox and one GPU minute
     unlocked: bool  # available_credits covers the smallest run; else the paywall shows
     sandboxes_live: int
     max_tracks: int
