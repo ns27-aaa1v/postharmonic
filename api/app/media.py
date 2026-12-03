@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.clients import boat
 from app.models import MediaRow
-from app.schemas import Job, Media
+from app.schemas import Media
 
 MAX_FILES = 12
 MAX_BYTES = 25_000_000
@@ -37,12 +37,20 @@ async def _read(sid: str, rel: str) -> bytes:
             return out
 
 
-async def collect(sid: str, jobs: list[Job]) -> list[Video]:
-    """Each rendered video with the job whose outputs list its sha256, if any."""
+async def collect(sid: str, jobs: list[dict]) -> list[Video]:
+    """Each rendered video with the first job whose outputs list its sha256, if any.
+
+    jobs are jobs.jsonl lines as runlog.parse returns them. Every job lists all of out/, so a
+    video also appears under later jobs of its experiment; the first one wrote it.
+    """
     _, listing = await boat.exec(
         sid, "cd /work && find exp -mindepth 3 -maxdepth 3 -path 'exp/*/out/*.mp4' -type f"
     )
-    by_sha = {o.sha256: j.job_id for j in jobs for o in j.outputs if o.sha256}
+    by_sha: dict[str, str] = {}
+    for j in jobs:
+        for o in j.get("outputs") or []:
+            if o.get("sha256"):
+                by_sha.setdefault(o["sha256"], j["job_id"])
     videos = []
     for rel in sorted(listing.splitlines())[:MAX_FILES]:
         _, experiment_id, _, name = rel.split("/", 3)

@@ -12,6 +12,9 @@ _UA = {"User-Agent": "postharmonic/0.1"}
 
 
 def verify(raw: bytes, signature: str, secret: str) -> bool:
+    # No secret configured means no delivery can be trusted: an empty-key HMAC is public.
+    if not secret:
+        return False
     expected = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
     return bool(signature) and hmac.compare_digest(expected, signature)
 

@@ -66,9 +66,11 @@ def _v(value, unit: str = "") -> str:
 
 
 def _client() -> httpx.AsyncClient:
+    user = os.environ.get("POSTHARMONIC_USER", "")
     return httpx.AsyncClient(
         base_url=os.environ["POSTHARMONIC_URL"].rstrip("/") + "/api",
-        auth=(os.environ.get("POSTHARMONIC_USER", ""), os.environ.get("POSTHARMONIC_PASSWORD", "")),
+        # The hackathon site has no login; a deployment that puts basic auth back needs these.
+        auth=(user, os.environ.get("POSTHARMONIC_PASSWORD", "")) if user else None,
         timeout=60,
     )
 

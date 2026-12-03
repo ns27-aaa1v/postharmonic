@@ -6,15 +6,7 @@
 
 - [uv](https://docs.astral.sh/uv/). The script declares its own dependencies (`mcp`, `httpx`), so there is nothing else to install.
 - A clone of this repo.
-- The site's address and login:
-
-| Setting | Value |
-|---|---|
-| `POSTHARMONIC_URL` | `https://135-181-63-168.sslip.io` (the hackathon deployment) |
-| `POSTHARMONIC_USER` | the site's basic-auth user |
-| `POSTHARMONIC_PASSWORD` | the site's basic-auth password |
-
-Judges get the login with the submission. Everyone else should ask the team.
+- The site's address, `POSTHARMONIC_URL`: `https://135-181-63-168.sslip.io` for the hackathon deployment. It has no login. For a deployment with basic auth, also set `POSTHARMONIC_USER` and `POSTHARMONIC_PASSWORD`.
 
 ## Claude Code
 
@@ -23,8 +15,6 @@ From the repo root:
 ```sh
 claude mcp add postharmonic --scope user \
   -e POSTHARMONIC_URL=https://135-181-63-168.sslip.io \
-  -e POSTHARMONIC_USER=<user> \
-  -e POSTHARMONIC_PASSWORD=<password> \
   -- uv run --script "$PWD/tools/postharmonic_mcp.py"
 ```
 

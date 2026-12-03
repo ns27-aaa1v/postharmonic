@@ -14,10 +14,12 @@ paid license downloads the model: the artifact.tar that collect_step saved under
 
 import json
 import secrets
+import time
+from collections import defaultdict, deque
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -29,6 +31,22 @@ from app.models import LicenseRow, ListingRow, ProjectRow, RunRow
 from app.schemas import LicenseOut, Listing, ListingCreate, MarketCheckoutOut, Metric
 
 router = APIRouter(prefix="/api")
+
+# Checkout is public and each call writes a license row and a CREEM checkout. The client address is
+# the real one because uvicorn runs with --proxy-headers behind Caddy, which sets X-Forwarded-For.
+# ponytail: per-process memory that resets on restart; fine for the one uvicorn process we run.
+CHECKOUTS_PER_MINUTE = 5
+_checkouts: defaultdict[str, deque[float]] = defaultdict(deque)
+
+
+def _limit_checkouts(client: str) -> None:
+    now = time.monotonic()
+    recent = _checkouts[client]
+    while recent and now - recent[0] > 60:
+        recent.popleft()
+    if len(recent) >= CHECKOUTS_PER_MINUTE:
+        raise HTTPException(429, "too many checkouts from this address; try again in a minute")
+    recent.append(now)
 
 
 def _out(row: ListingRow, question: str) -> Listing:
@@ -136,7 +154,8 @@ def market_listing(listing_id: str) -> Listing:
 
 
 @router.post("/market/listings/{listing_id}/checkout")
-async def market_checkout(listing_id: str) -> MarketCheckoutOut:
+async def market_checkout(listing_id: str, request: Request) -> MarketCheckoutOut:
+    _limit_checkouts(request.client.host if request.client else "")
     st = get_settings()
     token = secrets.token_urlsafe(24)
     with Session(get_engine()) as s:

@@ -92,6 +92,14 @@ def _seed_running_run(tmp_path, monkeypatch):
                 "status": "running",
                 "message": "J2 GPU job started: python train.py --block diff",
             },
+            {  # a CPU job: ph run-cpu ends it with a step event, never a done one
+                "type": "experiment",
+                "experiment_id": "E1",
+                "job_id": "J3",
+                "status": "running",
+                "message": "J3 started: python summarize.py",
+            },
+            {"type": "step", "experiment_id": "E1", "job_id": "J3", "message": "J3 exited 0"},
         ]
         for i, p in enumerate(payloads, 1):
             s.add(

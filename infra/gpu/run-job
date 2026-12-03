@@ -203,6 +203,15 @@ def _job(args) -> int:
         print("job token refused", file=sys.stderr)
         return 3
     run_id, exp_id, job_id, shares = claims["run"], claims["exp"], claims["job"], claims["shares"]
+    # Single use. A replay would also share the first job's container name, and its cleanup's
+    # `docker rm -f` would kill the first job.
+    used = DATA / ".used-tokens"
+    used.mkdir(parents=True, exist_ok=True)
+    try:
+        (used / f"{run_id}-{exp_id}-{job_id}").open("x").close()
+    except FileExistsError:
+        print("job token already used", file=sys.stderr)
+        return 3
     d = DATA / "exp" / run_id / exp_id
     _unpack(d)
     shared = DATA / "shared" / run_id

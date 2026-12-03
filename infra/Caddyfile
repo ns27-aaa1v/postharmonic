@@ -29,10 +29,10 @@
 		file_server
 	}
 
+	# No login for the hackathon: anyone with the URL can use the site, and approving a run spends
+	# the shared credit balance. To restore it, put back at the top of this block:
+	# basic_auth { {$BASIC_AUTH_USER} {$BASIC_AUTH_HASH} }
 	handle {
-		basic_auth {
-			{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
-		}
 		handle /api/* {
 			reverse_proxy api:8000
 		}

@@ -174,6 +174,16 @@ def test_job_queues_in_slurm_with_its_shares(tmp_path):
     assert "PH_MEM_FRACTION=0.5" in spec["env"] and f"{tmp_path}/data/shared/run-1:/data/shared/run-1:ro" in spec["mounts"]
 
 
+def test_a_job_token_runs_once(tmp_path):
+    srun, log = _fake_srun(tmp_path)
+    cmd = f"job {mint(_claims())} -- python train.py"
+    assert _call(tmp_path, cmd, stdin=_tar({}), PH_SRUN=srun).returncode == 0
+    log.unlink()
+    replay = _call(tmp_path, cmd, stdin=_tar({}), PH_SRUN=srun)
+    assert replay.returncode == 3 and b"already used" in replay.stderr
+    assert not log.exists()  # srun never ran for the replay
+
+
 def test_legacy_run_takes_every_gpu_of_the_node(tmp_path):
     srun, log = _fake_srun(tmp_path)
     res = _call(tmp_path, "run run-1 E1 60 -- nvidia-smi", stdin=_tar({}), PH_SRUN=srun)
