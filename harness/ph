@@ -20,9 +20,13 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 
 CPU_TIMEOUT_S = 600
+WEB_TIMEOUT_S = 120  # a Time Machine fetch waits on Keenable's live read
+WEB_REFUSED = (401, 422, 429, 502)  # the API's answers that ph reports as a refusal (contracts 4.5)
 MAX_JOBS_PER_EXPERIMENT = 3
 MAX_IDENTICAL_FAILURES = 2
 REFUSED = 3
@@ -120,17 +124,17 @@ def _append_job(rec: dict) -> None:
         f.write(json.dumps(rec) + "\n")
 
 
-def _next_job_id() -> str:
+def _next_id(counter: str, prefix: str) -> str:
     # A counter under a lock, not len(jobs.jsonl): a job is appended only when it ends, so two
     # jobs running at once would otherwise both be J<n>.
-    with open(_work() / ".job_seq", "a+") as f:
+    with open(_work() / counter, "a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         f.seek(0)
         n = int(f.read() or 0) + 1
         f.seek(0)
         f.truncate()
         f.write(str(n))
-    return f"J{n}"
+    return f"{prefix}{n}"
 
 
 def _plan() -> dict | None:
@@ -182,7 +186,7 @@ def gpu(exp_id: str, cmd: list[str]) -> int:
     host, key, run_id = os.environ["PH_GPU_HOST"], os.environ["PH_GPU_KEY"], os.environ["PH_RUN_ID"]
     ssh = ["ssh", "-i", key, "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes",
            "-o", "ConnectTimeout=15", host]
-    job_id = _next_job_id()
+    job_id = _next_id(".job_seq", "J")
     log_rel = f"exp/{exp_id}/gpu-{job_id}.log"
     emit("experiment", f"{job_id} GPU job started: {command[:200]}", experiment_id=exp_id, status="running",
          job_id=job_id)
@@ -228,7 +232,7 @@ def run_cpu(exp_id: str, cmd: list[str]) -> int:
     why = _admit(exp_id, command, inputs)
     if why:
         return _refuse(exp_id, why)
-    job_id = _next_job_id()
+    job_id = _next_id(".job_seq", "J")
     log_rel = f"exp/{exp_id}/run-{job_id}.log"
     started = _now()
     emit("experiment", f"{job_id} started: {command[:200]}", experiment_id=exp_id, status="running", job_id=job_id)
@@ -297,6 +301,96 @@ def sources(which: str | None) -> int:
         return 1
     print(json.dumps(match[0], indent=1))
     print(f"Full text: {_work()}/papers/{which}.md")
+    return 0
+
+
+def _as_of(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            datetime.strptime(value, "%Y-%m-%d")
+            return value + "T00:00:00Z"
+        if datetime.fromisoformat(value.replace("Z", "+00:00")).tzinfo is not None:  # noqa: FURB162 - "Z" needs 3.11
+            return value
+    except ValueError:
+        pass
+    raise ValueError(f"--as-of {value!r} must be YYYY-MM-DD or an RFC 3339 time with a timezone")
+
+
+def _post_web(kind: str, body: dict) -> tuple[int, dict]:
+    url = f"{os.environ['PH_API_URL'].rstrip('/')}/api/runs/{os.environ['PH_RUN_ID']}/web/{kind}"
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
+        "Authorization": f"Bearer {os.environ['PH_RUN_TOKEN']}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=WEB_TIMEOUT_S) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read())
+        except ValueError:
+            return e.code, {}
+    except (OSError, ValueError) as e:  # URLError is an OSError; ValueError is a body that is not JSON
+        return 0, {"detail": f"could not reach the API: {e}"}
+
+
+def web(kind: str, args: list[str]) -> int:
+    positional, opts, i = [], {}, 0
+    while i < len(args):
+        if args[i] in ("--as-of", "--n"):
+            opts[args[i]] = args[i + 1]
+            i += 2
+        else:
+            positional.append(args[i])
+            i += 1
+    as_of = _as_of(opts.get("--as-of"))
+    if kind == "search":
+        n = int(opts.get("--n", 8))
+        if not positional or not 1 <= n <= 10:
+            raise ValueError("ph web search needs a query, and --n from 1 to 10")
+        body = {"query": " ".join(positional), "as_of": as_of, "max_results": n}
+    elif kind == "fetch":
+        if len(positional) != 1:
+            raise ValueError("ph web fetch needs exactly one URL")
+        body = {"url": positional[0], "as_of": as_of}
+    else:
+        raise ValueError(f"unknown command ph web {kind}")
+
+    job_id, web_id = _next_id(".job_seq", "J"), _next_id(".web_seq", "W")
+    (_work() / "web").mkdir(exist_ok=True)
+    started = _now()
+    status, payload = _post_web(kind, body)
+    if status == 200:
+        rel = f"web/{web_id}.json" if kind == "search" else f"web/{web_id}.md"
+        path = _work() / rel
+        path.write_text(json.dumps(payload, indent=1) + "\n" if kind == "search" else payload.get("content") or "")
+        outputs, log_rel, code = [{"path": rel, "sha256": _sha(path), "bytes": path.stat().st_size}], rel, 0
+    else:
+        detail = payload.get("detail") or f"HTTP {status}"
+        log_rel, outputs, code = f"web/{web_id}.err", [], 1
+        (_work() / log_rel).write_text(f"HTTP {status}: {detail}\n")
+    _append_job({"job_id": job_id, "experiment_id": "web", "kind": "web", "command": "ph web " + shlex.join([kind, *args]),
+                 "inputs": [], "started_at": started, "ended_at": _now(), "exit_code": code,
+                 "gpu_seconds": 0, "log_path": log_rel, "outputs": outputs})
+    if code:
+        emit("error", f"{job_id} ph web {kind} failed: {detail}")
+        print(f"ph web: {detail}", file=sys.stderr)
+        return REFUSED if status in WEB_REFUSED else 1
+
+    if kind == "search":
+        results = payload.get("results", [])
+        when = f", as of {payload['as_of']}" if payload.get("as_of") else ""
+        print(f"{path}: {len(results)} results{when}")
+        for r in results:
+            print(f"  {r.get('title') or '(untitled)'} | {r.get('url')} | published {r.get('published_at') or '?'}"
+                  f" | acquired {r.get('acquired_at') or '?'}")
+        emit("step", f"{job_id} web search: {body['query'][:120]} ({len(results)} results{when})")
+    else:
+        content = payload.get("content") or ""
+        cut = f" (truncated from {payload.get('total_chars')})" if payload.get("truncated") else ""
+        print(f"{path}: {len(content)} chars{cut}, acquired {payload.get('acquired_at') or '?'}, "
+              f"status {payload.get('status')}")
+        emit("step", f"{job_id} web fetch: {body['url'][:160]} ({payload.get('status')})")
     return 0
 
 
@@ -456,6 +550,8 @@ USAGE = """usage:
   ph gpu <exp> -- <command...>
   ph metric <exp> <name> <value> --from <path> [--baseline <value>]
   ph propose <exp> "<why>"
+  ph web search <query> [--as-of DATE] [--n N]
+  ph web fetch <url> [--as-of DATE]
   ph note <text>
   ph finish
   ph event <type> <message> [--key value]...
@@ -494,6 +590,8 @@ def main(argv: list[str]) -> int:
             return finish()
         if cmd == "sources":
             return sources(rest[0] if rest else None)
+        if cmd == "web":
+            return web(rest[0], rest[1:])
         if cmd == "filter-agent":
             for out in filter_lines(sys.stdin):
                 print(out, flush=True)
