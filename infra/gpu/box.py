@@ -49,6 +49,11 @@ def up(state_path: str, pubkey_path: str, types: list[str], spot: bool) -> None:
     state = {"ssh_key_id": key.id, "instance_type": instance_type, "location": location, "market": market}
     # Saved before create() so that `down` can still remove the key if create fails.
     save(state_path, state)
+    os_volume = {"name": f"{NAME}-os", "size": 200}
+    if spot:
+        # Without this an evicted spot box leaves its OS volume detached and still billed. Verda rejects the
+        # field on on-demand instances ("Spot volume removal policy is not allowed for non-spot contract").
+        os_volume["on_spot_discontinue"] = "delete_permanently"
     inst = v.instances.create(
         instance_type=instance_type,
         image=IMAGE,
@@ -56,8 +61,7 @@ def up(state_path: str, pubkey_path: str, types: list[str], spot: bool) -> None:
         description="postharmonic warm GPU box (infra/gpu)",
         ssh_key_ids=[key.id],
         location=location,
-        # Without this an evicted spot box leaves its OS volume detached and still billed.
-        os_volume={"name": f"{NAME}-os", "size": 200, "on_spot_discontinue": "delete_permanently"},
+        os_volume=os_volume,
         is_spot=spot,
     )
     state["instance_id"] = inst.id

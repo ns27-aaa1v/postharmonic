@@ -6,3 +6,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.db
+
+# GPU box secrets created by infra/gpu/README.md steps
+job.secret
+ph_gpu
+ph_gpu.pub

@@ -280,6 +280,46 @@
     }
    }
   },
+  "/api/projects/{project_id}/graph": {
+   "get": {
+    "summary": "Get Graph",
+    "description": "The project as a graph: sources, hypotheses, the sandbox, experiments, GPU jobs and saved\nmodels, with a recorded-data summary for every training run and every sandbox.",
+    "operationId": "get_graph",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Graph"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/projects/{project_id}/watch/check": {
    "post": {
     "summary": "Check Watch",
@@ -437,6 +477,281 @@
         "schema": {
          "$ref": "#/components/schemas/CheckoutOut"
         }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/projects/{project_id}/listings": {
+   "post": {
+    "summary": "Create Listing",
+    "operationId": "create_listing",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ListingCreate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Listing"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "summary": "Project Listings",
+    "operationId": "project_listings",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/Listing"
+         },
+         "title": "Response Project Listings"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/market/listings": {
+   "get": {
+    "summary": "Market Listings",
+    "operationId": "market_listings",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/Listing"
+         },
+         "type": "array",
+         "title": "Response Market Listings"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/market/listings/{listing_id}": {
+   "get": {
+    "summary": "Market Listing",
+    "operationId": "market_listing",
+    "parameters": [
+     {
+      "name": "listing_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Listing Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Listing"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/market/listings/{listing_id}/checkout": {
+   "post": {
+    "summary": "Market Checkout",
+    "operationId": "market_checkout",
+    "parameters": [
+     {
+      "name": "listing_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Listing Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MarketCheckoutOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/market/licenses/{token}": {
+   "get": {
+    "summary": "Market License",
+    "operationId": "market_license",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LicenseOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/market/listings/{listing_id}/download": {
+   "get": {
+    "summary": "Market Download",
+    "operationId": "market_download",
+    "parameters": [
+     {
+      "name": "listing_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Listing Id"
+      }
+     },
+     {
+      "name": "license",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "License"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
        }
       }
      },
@@ -760,6 +1075,175 @@
     ],
     "title": "Findings"
    },
+   "Graph": {
+    "properties": {
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "question": {
+      "type": "string",
+      "title": "Question"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "mapping",
+       "planning",
+       "planned",
+       "running",
+       "done",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Generated At"
+     },
+     "nodes": {
+      "items": {
+       "$ref": "#/components/schemas/GraphNode"
+      },
+      "type": "array",
+      "title": "Nodes"
+     },
+     "edges": {
+      "items": {
+       "$ref": "#/components/schemas/GraphEdge"
+      },
+      "type": "array",
+      "title": "Edges"
+     },
+     "sandboxes": {
+      "items": {
+       "$ref": "#/components/schemas/SandboxSummary"
+      },
+      "type": "array",
+      "title": "Sandboxes"
+     },
+     "trainings": {
+      "items": {
+       "$ref": "#/components/schemas/TrainingSummary"
+      },
+      "type": "array",
+      "title": "Trainings"
+     }
+    },
+    "type": "object",
+    "required": [
+     "project_id",
+     "question",
+     "status",
+     "generated_at",
+     "nodes",
+     "edges",
+     "sandboxes",
+     "trainings"
+    ],
+    "title": "Graph"
+   },
+   "GraphEdge": {
+    "properties": {
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "target": {
+      "type": "string",
+      "title": "Target"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "cites",
+       "runs",
+       "asks",
+       "tested_by",
+       "ran",
+       "produced"
+      ],
+      "title": "Kind"
+     }
+    },
+    "type": "object",
+    "required": [
+     "source",
+     "target",
+     "kind"
+    ],
+    "title": "GraphEdge"
+   },
+   "GraphNode": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "project",
+       "source",
+       "sandbox",
+       "hypothesis",
+       "experiment",
+       "job",
+       "artifact"
+      ],
+      "title": "Kind"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     },
+     "summary": {
+      "type": "string",
+      "title": "Summary"
+     },
+     "stats": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "integer"
+        },
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "type": "object",
+      "title": "Stats",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "kind",
+     "label",
+     "summary"
+    ],
+    "title": "GraphNode"
+   },
    "HTTPValidationError": {
     "properties": {
      "detail": {
@@ -989,6 +1473,44 @@
     ],
     "title": "LedgerEntry"
    },
+   "LicenseOut": {
+    "properties": {
+     "license": {
+      "type": "string",
+      "title": "License"
+     },
+     "listing_id": {
+      "type": "string",
+      "title": "Listing Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "paid"
+      ],
+      "title": "Status"
+     },
+     "download_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Download Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "license",
+     "listing_id",
+     "status"
+    ],
+    "title": "LicenseOut"
+   },
    "Limits": {
     "properties": {
      "gpu_budget_seconds": {
@@ -1032,6 +1554,129 @@
     ],
     "title": "Limits",
     "description": "contracts.md 5.3: shown with the price, enforced by the harness."
+   },
+   "Listing": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "question": {
+      "type": "string",
+      "title": "Question"
+     },
+     "experiment_id": {
+      "type": "string",
+      "title": "Experiment Id"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "summary": {
+      "type": "string",
+      "title": "Summary"
+     },
+     "price_cents": {
+      "type": "integer",
+      "title": "Price Cents"
+     },
+     "currency": {
+      "type": "string",
+      "title": "Currency"
+     },
+     "size": {
+      "type": "integer",
+      "title": "Size"
+     },
+     "sha256": {
+      "type": "string",
+      "title": "Sha256"
+     },
+     "metrics": {
+      "items": {
+       "$ref": "#/components/schemas/Metric"
+      },
+      "type": "array",
+      "title": "Metrics",
+      "default": []
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "project_id",
+     "question",
+     "experiment_id",
+     "title",
+     "summary",
+     "price_cents",
+     "currency",
+     "size",
+     "sha256",
+     "created_at"
+    ],
+    "title": "Listing"
+   },
+   "ListingCreate": {
+    "properties": {
+     "experiment_id": {
+      "type": "string",
+      "title": "Experiment Id"
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 3,
+      "title": "Title"
+     },
+     "summary": {
+      "type": "string",
+      "maxLength": 2000,
+      "title": "Summary",
+      "default": ""
+     },
+     "price_cents": {
+      "type": "integer",
+      "maximum": 100000.0,
+      "minimum": 100.0,
+      "title": "Price Cents"
+     }
+    },
+    "type": "object",
+    "required": [
+     "experiment_id",
+     "title",
+     "price_cents"
+    ],
+    "title": "ListingCreate"
+   },
+   "MarketCheckoutOut": {
+    "properties": {
+     "checkout_url": {
+      "type": "string",
+      "title": "Checkout Url"
+     },
+     "license": {
+      "type": "string",
+      "title": "License"
+     }
+    },
+    "type": "object",
+    "required": [
+     "checkout_url",
+     "license"
+    ],
+    "title": "MarketCheckoutOut"
    },
    "Media": {
     "properties": {
@@ -1129,6 +1774,62 @@
      "value"
     ],
     "title": "Metric"
+   },
+   "MetricSummary": {
+    "properties": {
+     "experiment_id": {
+      "type": "string",
+      "title": "Experiment Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "value": {
+      "type": "number",
+      "title": "Value"
+     },
+     "baseline": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Baseline"
+     },
+     "delta_pct": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Delta Pct"
+     },
+     "job_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Job Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "experiment_id",
+     "name",
+     "value"
+    ],
+    "title": "MetricSummary"
    },
    "NewProject": {
     "properties": {
@@ -1546,6 +2247,136 @@
     ],
     "title": "RunExperiment"
    },
+   "SandboxSummary": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "starting",
+       "running",
+       "done",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Started At"
+     },
+     "ended_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ended At"
+     },
+     "duration_seconds": {
+      "type": "number",
+      "title": "Duration Seconds"
+     },
+     "gpu_seconds": {
+      "type": "number",
+      "title": "Gpu Seconds"
+     },
+     "gpu_budget_seconds": {
+      "type": "integer",
+      "title": "Gpu Budget Seconds"
+     },
+     "jobs_total": {
+      "type": "integer",
+      "title": "Jobs Total"
+     },
+     "jobs_done": {
+      "type": "integer",
+      "title": "Jobs Done"
+     },
+     "jobs_failed": {
+      "type": "integer",
+      "title": "Jobs Failed"
+     },
+     "experiments_total": {
+      "type": "integer",
+      "title": "Experiments Total"
+     },
+     "experiments_done": {
+      "type": "integer",
+      "title": "Experiments Done"
+     },
+     "web_calls": {
+      "type": "integer",
+      "title": "Web Calls",
+      "default": 0
+     },
+     "credits_reserved": {
+      "type": "integer",
+      "title": "Credits Reserved"
+     },
+     "credits_charged": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Credits Charged"
+     },
+     "verdicts": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Verdicts",
+      "default": {}
+     },
+     "best": {
+      "items": {
+       "$ref": "#/components/schemas/MetricSummary"
+      },
+      "type": "array",
+      "title": "Best",
+      "default": []
+     },
+     "artifacts": {
+      "type": "integer",
+      "title": "Artifacts",
+      "default": 0
+     },
+     "summary": {
+      "type": "string",
+      "title": "Summary"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "status",
+     "started_at",
+     "duration_seconds",
+     "gpu_seconds",
+     "gpu_budget_seconds",
+     "jobs_total",
+     "jobs_done",
+     "jobs_failed",
+     "experiments_total",
+     "experiments_done",
+     "credits_reserved",
+     "summary"
+    ],
+    "title": "SandboxSummary",
+    "description": "One research sandbox (track): one Boat VM and its agent."
+   },
    "Shortfall": {
     "properties": {
      "required": {
@@ -1688,6 +2519,109 @@
      "quote"
     ],
     "title": "Source"
+   },
+   "TrainingSummary": {
+    "properties": {
+     "job_id": {
+      "type": "string",
+      "title": "Job Id"
+     },
+     "experiment_id": {
+      "type": "string",
+      "title": "Experiment Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "running",
+       "done",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "exit_code": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Exit Code"
+     },
+     "command": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Command"
+     },
+     "started_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started At"
+     },
+     "ended_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ended At"
+     },
+     "gpu_seconds": {
+      "type": "number",
+      "title": "Gpu Seconds",
+      "default": 0
+     },
+     "metrics": {
+      "items": {
+       "$ref": "#/components/schemas/MetricSummary"
+      },
+      "type": "array",
+      "title": "Metrics",
+      "default": []
+     },
+     "output_files": {
+      "type": "integer",
+      "title": "Output Files",
+      "default": 0
+     },
+     "output_bytes": {
+      "type": "integer",
+      "title": "Output Bytes",
+      "default": 0
+     },
+     "summary": {
+      "type": "string",
+      "title": "Summary"
+     }
+    },
+    "type": "object",
+    "required": [
+     "job_id",
+     "experiment_id",
+     "status",
+     "summary"
+    ],
+    "title": "TrainingSummary",
+    "description": "One GPU job: what it ran, how long, what it measured and wrote."
    },
    "ValidationError": {
     "properties": {

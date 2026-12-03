@@ -26,6 +26,32 @@ Citations in `report_md`, in `HypothesisVerdict.evidence` and in hypothesis text
 
 `report_md` is rendered as Markdown with raw HTML disabled.
 
+### Marketplace: models sold through CREEM (`api/app/market.py`)
+
+| Who | Endpoint | Result |
+|---|---|---|
+| Owner (basic auth) | `POST /api/projects/{id}/listings {experiment_id, title, summary, price_cents ≥ 100}` | 201 `Listing`. Needs a finished run and its saved model (`ARTIFACTS_DIR/<run>/<exp>/artifact.json`, written by `collect_step`); creates one one-time CREEM product. 409 before the run is done, 404 without a saved model |
+| Owner | `GET /api/projects/{id}/listings` | `Listing[]` |
+| Buyer (public) | `GET /api/market/listings`, `GET /api/market/listings/{id}` | `Listing`: title, summary, price, size, sha256, the experiment's measured metrics, the question it came from |
+| Buyer | `POST /api/market/listings/{id}/checkout` | `{checkout_url, license}`. The license token is `pending`; CREEM returns the buyer to `/market/{id}?license=<token>` |
+| Buyer | `GET /api/market/licenses/{token}` | `{license, listing_id, status: pending \| paid, download_url}`; poll it on the return page until the webhook lands |
+| Buyer | `GET /api/market/listings/{id}/download?license=<token>` | the model's `artifact.tar`; 403 unless that license is paid and for that listing |
+
+CREEM's `checkout.completed` webhook (`/api/webhooks/creem`, signature checked) marks the license paid when the product is a listing's, keyed on the checkout id so a resend changes nothing; any other product is a credit pack, as before. Test mode by default (`CREEM_API_BASE=https://test-api.creem.io/v1`, key `creem_test_…`); `infra/creem_products.py` creates the two credit-pack products once and prints `PRICING__PACKS`.
+
+### Graph view: `GET /api/projects/{id}/graph`
+
+Returns `Graph` (`api/app/graph.py`). Poll it like the project while the run is live; it is built from recorded data only (plan, run events, `jobs.jsonl` provenance, saved artifacts), never from an LLM, so every number in a summary was measured.
+
+| Field | Content |
+|---|---|
+| `nodes[]` | `{id, kind, label, status, summary, stats}`. Kinds and ids: `project` (`project`), `source` (`S1`…), `sandbox` (`sandbox:T1`, one per research sandbox), `hypothesis` (`H1`…, status = verdict), `experiment` (`E1`…), `job` (`job:J1`…, one per GPU training run), `artifact` (`artifact:E1`, a saved model) |
+| `edges[]` | `{source, target, kind}`: project `cites` source, project `asks` hypothesis, hypothesis `tested_by` experiment, project `runs` sandbox, sandbox `runs` experiment, experiment `ran` job, job `produced` artifact. Every edge's ends are in `nodes` |
+| `trainings[]` | `TrainingSummary` per GPU job: status, exit code, command, start and end, GPU seconds, metrics with baseline and `delta_pct`, output files and bytes, and `summary`, e.g. "J2 on E1: done after 3m29s GPU; exact_match 0.862 vs baseline 0.412 (+109.2%)" |
+| `sandboxes[]` | `SandboxSummary` per sandbox: status, duration, GPU used of budget, jobs total, ok and failed, experiments done, web calls, credits, verdict counts, each experiment's best metric, models saved, and `summary`, e.g. "T1 done after 11m00s: 2 GPU jobs (2 ok, 0 failed), 7.5 of 10 GPU-min; 1 refuted, 1 supported; best E1 exact_match 0.862 vs baseline 0.412 (+109.2%)" |
+
+During a run, jobs come from the live events (start, end, GPU seconds, metrics); once it ends, `jobs.jsonl` fills in exit codes and outputs. Today a run has one sandbox, `T1`; multi-track runs add one `sandbox` node per track.
+
 ## 2. API ↔ infra
 
 ### Environment
@@ -38,12 +64,14 @@ One `.env` per environment, read by the API. Infra owns the values; nobody commi
 | `PUBLIC_BASE_URL` | API | `https://<host>`; checkout return URLs and webhook URLs are built from it |
 | `VERDA_INFERENCE_KEY` | API | Both models enabled in the same Verda project |
 | `KEENABLE_API_KEY` | API only | Never sent to a VM |
+| `JOB_TOKEN_SECRET` | API (signs job tokens), GPU box (`/opt/ph/job.secret`, mode 400, owner `ph`) | Never sent to a VM; the VM receives only signed tokens |
 | `CREEM_API_KEY`, `CREEM_WEBHOOK_SECRET`, `CREEM_CUSTOMER_ID` | API | Test mode |
 | `CREEM_CREDITS_API` | API | `true` only if the CREEM spike passed |
 | `PRICING__PACKS` | API | JSON list with each pack's `creem_product_id` |
 | `BOAT_API_KEY`, `BOAT_BASE_SNAPSHOT` | API | Empty snapshot means `bootstrap.sh` runs at launch |
 | `ANTHROPIC_API_KEY`, `AGENT_MODEL` | API → VM | An event key with a spend limit. The kit's `.env` calls it `ANTHROPIC_KEY`; rename it |
-| `GPU_HOST`, `GPU_SSH_PRIVATE_KEY` | API → VM | `ph@<ip>`; the key base64-encoded, reaching only the forced command |
+| `GPU_HOST`, `GPU_SSH_PRIVATE_KEY` | API → VM | `ph@<ip>`; the key as raw OpenSSH PEM in double quotes (the API base64-encodes it for the VM itself; a base64 value would be encoded twice and ssh refuses it), reaching only the forced command |
+| `ARTIFACTS_DIR` | API | Default `/srv/artifacts`, mounted from the host: after each run `collect_step` copies every finished experiment's `out/` there as `<run_id>/<exp_id>/artifact.tar` + `artifact.json` |
 | `SERVE_FIXTURES`, `DBOS_ENABLED` | API | Development switches |
 
 `VERDA_CLIENT_ID` and `VERDA_CLIENT_SECRET` are used only by infra's setup scripts, never by the API.
@@ -55,7 +83,7 @@ One `.env` per environment, read by the API. Infra owns the values; nobody commi
 | Public URL | `https://<ip-with-dashes>.sslip.io`, for example `https://203-0-113-7.sslip.io`. There is no domain: sslip.io resolves the name to the IP inside it, and Caddy gets a Let's Encrypt certificate for it. If the host's IP changes, `PUBLIC_BASE_URL` and the CREEM and Keenable webhook URLs change with it. |
 | Provisioning | The infra lane's choice (Pulumi with Docker, or a script). The unit it deploys is `infra/compose.yaml`. |
 | Services | `db` (postgres:16), `api` (uvicorn, one worker, port 8000 inside the network), `caddy` (80, 443) |
-| Routes | `/api/webhooks/*` → api with no auth; `/api/*` → api behind basic auth; everything else → the web build in `/srv/web` behind basic auth, falling back to `index.html` |
+| Routes | `/api/webhooks/*` → api with no auth; `/api/runs/*` → api with no basic auth (`ph web` and, with the pivot, the rest of the run gateway; the run's bearer token is the credential, contracts 4.5; responses are flushed at once for the LLM gateway's SSE); `/api/market/*` and the web paths `/market`, `/market/*`, `/listings/*`, `/assets/*`, `/favicon.ico` → public (downloads need a license key); `/api/*` → api behind basic auth; everything else → the web build in `/srv/web` behind basic auth, falling back to `index.html` |
 | Health | `GET /api/health` → `{"status": "ok"}` |
 | Deploy the API | `docker compose up -d --build api` |
 | Deploy the web | `pnpm build` locally, then `rsync -a --delete dist/ <host>:/srv/web/` |
@@ -68,10 +96,19 @@ Reached only as `ph@<GPU_HOST>`, whose `authorized_keys` line is `command="/opt/
 |---|---|---|---|
 | `run <run_id> <exp_id> <timeout_s> -- <cmd...>` | tar of the experiment directory, without `out/` | the job's stdout and stderr, streamed | the job's code; 124 on timeout; 2 on bad usage |
 | `fetch <run_id> <exp_id>` | nothing | tar of `/data/exp/<run_id>/<exp_id>/out/` | 0 |
+| `job <token> -- <cmd...>` (pivot, multi-track) | tar of the experiment directory | the job's output, streamed (after any wait in the Slurm queue) | the job's code; 124 on timeout; 3 if the token is refused |
+| `put <run_id> <name>` (pivot) | tar of a dataset, at most 200 MB | nothing | 0; 4 if it exists, escapes or is too big |
+| `get <run_id> <name>` (pivot) | nothing | tar of `/data/shared/<run_id>/<name>/` | 0; 5 if there is no such dataset |
+| `queue` (pivot) | nothing | one JSON line per ph job in Slurm: `{slurm_id, name: ph-<run>-<exp>[-<job>], state: pending \| running, gres, nodes, elapsed, where}` | 0 |
 
+- **Slurm places and queues every job** (`infra/gpu/slurm-setup.sh`; a Verda cluster's Slurm image at scale). A share is a quarter GPU, a Slurm `shard`: 1–3 shares pack onto one GPU, 4 is a whole GPU, up to 4 × GPUs per node on one node; more than a node takes whole nodes (`--exclusive`, a multiple of the node's shares), one container per node with `PH_NNODES`, `PH_NODE_RANK` and `PH_MASTER_ADDR` for `torchrun`. `run-job` never asks Slurm for `gres/gpu`: Slurm 23.11 does not keep it exclusive with `shard`. The API does not place jobs: it checks the run's quota and budget, then mints the token.
+- `job` runs in the Slurm allocation on its devices (`--gpus "device=$CUDA_VISIBLE_DEVICES"`) with `PH_MEM_FRACTION` (shares/4, at most 1), `PH_SHARES`, `PH_JOB_ID`, `PH_RUN_ID` and `PH_SHARED` set. Mounts: its experiment directory (read-write), `/data/hf`, `/data/tmp`, `/data/cache` (read-only) and `/data/shared/<run_id>` (read-only). The job applies `torch.cuda.set_per_process_memory_fraction(float(os.environ["PH_MEM_FRACTION"]))` itself.
+- Job token: `<payload>.<sig>`. The payload is base64url (no padding) of JSON `{"job", "run", "exp", "shares": int ≥ 1, "timeout": ≤3600, "exp_at": unix}`. The sig is base64url HMAC-SHA256 of the payload string under `JOB_TOKEN_SECRET`, the same value as `/opt/ph/job.secret` on the box. The reference minting code is `mint()` in `infra/gpu/test_run_job.py`.
+- `put` extracts with Python's `data` filter into a temporary directory and renames it into place, so a dataset is either complete or absent; datasets are immutable.
+- Listings: `infra/gpu/collect.py` (or its `collect()`) on the CPU host copies a model (`fetch`) or a dataset (`get`) to `/srv/artifacts/<listing_id>/artifact.tar` with `artifact.json {kind, run, name, size, sha256}`. It refuses past 500 MB and never leaves a partial file.
 - IDs match `[A-Za-z0-9_-]{1,64}`.
-- `run` unpacks into `/data/exp/<run_id>/<exp_id>/`, takes `/data/gpu.lock` (one job at a time), and runs `<cmd>` with that directory as the working directory inside `halo:hopper-1.3.0`, with `/data` mounted and `HF_HOME=/data/hf`.
-- The box holds the image, a warm `/data/hf` cache with `Qwen/Qwen3-0.6B` and `fancyzhx/ag_news`, and nothing secret.
+- `run` unpacks into `/data/exp/<run_id>/<exp_id>/`, queues in Slurm for every GPU of one node (it waits for share jobs and they wait for it), and runs `<cmd>` with that directory as the working directory inside `halo:hopper-1.3.0`, with `/data` mounted and `HF_HOME=/data/hf`.
+- The box holds the image, a warm `/data/hf` cache with `Qwen/Qwen3-0.6B` and `fancyzhx/ag_news`, the tokenized TinyStories slice in `/data/cache/tinystories/` (only with `PH_PREP_TINYSTORIES=1`), and one secret: `/opt/ph/job.secret`, readable only by `ph`, which can verify job tokens but grants nothing else.
 - Ready means `docker run --rm --gpus all halo:hopper-1.3.0 nvidia-smi` succeeds and the Halo smoke job from the runbook has passed.
 
 ### Boat base VM
@@ -81,8 +118,11 @@ Reached only as `ph@<GPU_HOST>`, whose `authorized_keys` line is `command="/opt/
 | User | `ph`, non-root, home `/home/ph`; Claude Code refuses to skip permission prompts as root |
 | Paths | `/work` owned by `ph`; `/opt/ph/ph` and `/opt/ph/run.sh`; `/usr/local/bin/ph` → `/opt/ph/ph` |
 | Keys | `/home/ph/.ssh/gpu` (mode 600), and `known_hosts` holding the GPU box's host key |
-| Tools on PATH for `ph` | `claude`, `python3`, `ssh`, `tar` |
-| Saved as | the Boat snapshot named in `BOAT_BASE_SNAPSHOT` |
+| Tools on PATH for `ph` | `claude`, `pi`, `python3`, `ssh`, `tar`, `godot`, `ffmpeg`, `uv`, `node` |
+| Research toolchain | `infra/sandbox/research-tools.sh`: `/opt/ph/venv` (first on PATH) with MuJoCo, Gymnasium[mujoco], dm_control, CPU torch, numpy, scipy, pandas, scikit-learn, matplotlib, h5py, imageio[ffmpeg], jupyterlab; Godot 4.7.2 headless at `/opt/godot/godot`; pi 1.7.0 |
+| Rendering | No GPU: `MUJOCO_GL=osmesa`, `PYOPENGL_PLATFORM=osmesa` in `/etc/environment` and `/etc/profile.d/ph-research.sh`; Godot runs `--headless`; `xvfb-run` for anything that needs a display |
+| Ready means | `infra/sandbox/smoke.py` passes as `ph` (MuJoCo render, Hopper rollout video, dm_control, torch, Godot script, harnesses) |
+| Saved as | the Boat snapshot named in `BOAT_BASE_SNAPSHOT`: `bootstrap.sh`, then `research-tools.sh` |
 
 The API sets these variables when it starts `run.sh`: `PH_RUN_ID`, `PH_WORK=/work`, `PH_GPU_HOST`, `PH_GPU_KEY=/home/ph/.ssh/gpu`, `PH_GPU_BUDGET_S`, `PH_MODEL`, `PH_MAX_TURNS`, `ANTHROPIC_API_KEY`. It uploads `/work/plan.json`, `/work/sources.json`, `/work/BRIEF.md` and `/work/templates/` before the start.
 
@@ -251,7 +291,7 @@ In the VM, `/work/papers/S#.md` holds each paper's full text, and `ph sources` l
 | Limit | Value | Enforced by |
 |---|---|---|
 | GPU time | `gpu_budget_seconds` from the approved credits | `ph gpu`: the remaining budget is the remote `timeout` |
-| GPU jobs at once | 1 | `run-job` lock |
+| GPU jobs at once | 4 × GPUs (one per share); `run` takes a whole node | Slurm, through `run-job` |
 | CPU job time | 10 minutes | `ph run` |
 | Jobs per experiment | 3 | `ph run`, `ph gpu` |
 | Identical failing command | refused after 2 identical failures | `ph run`, `ph gpu` |

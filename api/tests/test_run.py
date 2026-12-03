@@ -175,3 +175,11 @@ def test_provenance_metrics_come_from_recorded_events_not_the_agents_file():
     f = findings_from(results, "", [JOB], recorded)
     assert [(m.id, m.job_id) for m in f.provenance.metrics] == [("E1:exact_match", "J2")]
     assert f.experiments[0].metrics[0].job_id == "J2"
+
+
+def test_gpu_key_file_ends_with_one_newline():
+    from app.workflows import gpu_key_file
+
+    pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"
+    assert gpu_key_file(pem) == pem + "\n"  # .env loaders drop it; ssh refuses the key without it
+    assert gpu_key_file(pem + "\n\n") == pem + "\n"
