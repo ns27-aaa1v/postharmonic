@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""SSH forced command on the GPU box. The VM's key can run `run` or `fetch` and nothing else.
+
+Installed at /opt/ph/run-job, with this line in ph's authorized_keys (contracts.md, GPU box):
+    command="/opt/ph/run-job",no-port-forwarding,no-pty,no-agent-forwarding <key>
+The ph user must be in the docker group.
+"""
+
+import fcntl
+import os
+import pathlib
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+IMAGE = os.environ.get("PH_IMAGE", "halo:hopper-1.3.0")
+DATA = pathlib.Path(os.environ.get("PH_DATA", "/data"))
+SAFE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+USAGE = "usage: run RUN EXP TIMEOUT -- CMD... | fetch RUN EXP"
+
+
+def _parse(raw: str):
+    try:
+        args = shlex.split(raw)
+    except ValueError:
+        return None
+    if len(args) < 3 or args[0] not in ("run", "fetch") or not (SAFE.match(args[1]) and SAFE.match(args[2])):
+        return None
+    if args[0] == "run" and not (len(args) >= 6 and args[3].isdigit() and args[4] == "--"):
+        return None
+    return args
+
+
+def main() -> int:
+    args = _parse(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+    if args is None:
+        print(USAGE, file=sys.stderr)
+        return 2
+    d = DATA / "exp" / args[1] / args[2]
+    if args[0] == "fetch":
+        (d / "out").mkdir(parents=True, exist_ok=True)
+        return subprocess.call(["tar", "-C", str(d / "out"), "-cf", "-", "."])
+    timeout, cmd = int(args[3]), args[5:]
+    d.mkdir(parents=True, exist_ok=True)
+    subprocess.check_call(["tar", "-C", str(d), "-xf", "-"], stdin=sys.stdin)
+    name = f"ph-{args[1]}-{args[2]}"
+    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    with open(DATA / "gpu.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # one job at a time on the one GPU
+        subprocess.call(["docker", "rm", "-f", name], **quiet)
+        start = time.monotonic()
+        # --init puts tini at PID 1 so timeout's SIGTERM reaches the job: bash as PID 1 ignores
+        # SIGTERM, and the container would hold the GPU after timeout returned. The rm -f after
+        # it removes a container that outlived even the SIGKILL to the docker client.
+        code = subprocess.call([
+            "timeout", "-k", "30", str(timeout),
+            "docker", "run", "--rm", "--init", "--name", name, "--gpus", "all", "--shm-size=16g",
+            "-e", "HF_HOME=/data/hf", "-e", "HF_DATASETS_CACHE=/data/hf/datasets", "-e", "TMPDIR=/data/tmp",
+            # The H100 test ran Halo from /workspace with absolute paths; this lets a command
+            # fall back to that form if a relative config path fails from the experiment dir.
+            "-e", f"PH_EXP_DIR={d}",
+            "-v", "/data:/data", "-w", str(d), IMAGE, "bash", "-lc", shlex.join(cmd),
+        ], stdout=sys.stdout, stderr=subprocess.STDOUT)
+        subprocess.call(["docker", "rm", "-f", name], **quiet)
+    if code == 137 and time.monotonic() - start >= timeout:
+        code = 124  # killed by timeout -k, not by the job: report it as the timeout it was
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
