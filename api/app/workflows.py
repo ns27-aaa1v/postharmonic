@@ -17,7 +17,7 @@ from dbos import DBOS, SetWorkflowID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import artifacts, ledger, media, pricing, runlog
+from app import artifacts, joblogs, ledger, media, pricing, runlog
 from app.clients import boat, creem, keenable
 from app.config import get_settings
 from app.db import get_engine
@@ -431,6 +431,16 @@ async def _gather(run_id: str, stop_reason: str | None):
             "service": "harness",
             "message": f"invalid results.json: {str(e)[:200]}",
         }
+    try:  # the graph view's terminals; a log that cannot be kept never fails a run
+        logged = runlog.parse(
+            runlog.split_complete_lines(await _read_all(sid, "/work/jobs.jsonl"))[0]
+        )
+        with Session(get_engine()) as s:
+            r = _run(s, run_id)
+            main_id = r.parent_id or run_id
+        await joblogs.keep(sid, run_id, main_id, logged)
+    except Exception as e:  # noqa: BLE001
+        DBOS.logger.warning(f"run {run_id}: job logs not kept: {e!r}")
     videos: list[media.Video] = []
     if findings is not None:
         try:

@@ -9,6 +9,7 @@ from sqlalchemy import text
 from app.compute import router as compute_router
 from app.config import get_settings
 from app.db import Base, get_engine
+from app.joblogs import router as joblogs_router
 from app.market import router as market_router
 from app.routes import router
 from app.web_proxy import router as web_router
@@ -65,6 +66,7 @@ app.include_router(router)
 app.include_router(web_router)
 app.include_router(market_router)
 app.include_router(compute_router)
+app.include_router(joblogs_router)
 
 
 @app.get("/api/health")

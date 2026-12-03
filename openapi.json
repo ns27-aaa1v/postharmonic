@@ -786,6 +786,106 @@
     }
    }
   },
+  "/api/projects/{project_id}/jobs/{job_id}/log": {
+   "get": {
+    "summary": "Job Log",
+    "description": "The job's command and the tail of its output, live from the VM or as kept at the end.",
+    "operationId": "job_log",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Job Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobLog"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/projects/{project_id}/sandboxes/{track}/frame": {
+   "get": {
+    "summary": "Sandbox Frame",
+    "description": "The newest frame a simulation in this sandbox rendered (mj.py writes out/live.jpg in real\ntime), for the graph view to poll while the sandbox is live. T1 is a single run's sandbox.",
+    "operationId": "sandbox_frame",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "track",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Track"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       },
+       "image/jpeg": {}
+      }
+     },
+     "404": {
+      "description": "No live frame"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/health": {
    "get": {
     "summary": "Health",
@@ -1621,6 +1721,62 @@
      "bytes"
     ],
     "title": "JobFile"
+   },
+   "JobLog": {
+    "properties": {
+     "job_id": {
+      "type": "string",
+      "title": "Job Id"
+     },
+     "experiment_id": {
+      "type": "string",
+      "title": "Experiment Id"
+     },
+     "track": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Track"
+     },
+     "command": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Command"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "live": {
+      "type": "boolean",
+      "title": "Live"
+     }
+    },
+    "type": "object",
+    "required": [
+     "job_id",
+     "experiment_id",
+     "status",
+     "text",
+     "live"
+    ],
+    "title": "JobLog",
+    "description": "GET /api/projects/{id}/jobs/{job_id}/log: a job's terminal for the graph view."
    },
    "LedgerEntry": {
     "properties": {
