@@ -13,7 +13,7 @@ from keenable.webhooks import WebhookVerificationError, verify_webhook
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import fixtures, ledger, llm
+from app import fixtures, graph, ledger, llm
 from app.clients import boat, creem, keenable
 from app.config import get_settings
 from app.db import get_engine
@@ -24,6 +24,7 @@ from app.schemas import (
     Credits,
     DesktopOut,
     Event,
+    Graph,
     LedgerEntry,
     NewProject,
     PackOut,
@@ -237,6 +238,25 @@ def list_events(project_id: str, after: int = 0) -> list[Event]:
                 )
             )
         return out
+
+
+@router.get("/projects/{project_id}/graph")
+def get_graph(project_id: str) -> Graph:
+    """The project as a graph: sources, hypotheses, the sandbox, experiments, GPU jobs and saved
+    models, with a recorded-data summary for every training run and every sandbox."""
+    if _fixtures():
+        project = _fixture(project_id)
+        events = [e.model_dump(mode="json") for e in fixtures.EVENTS] if project.run else []
+        return graph.build(project, events, [])
+    with Session(get_engine()) as s:
+        project = _project_out(s, _row(s, project_id))
+        run = s.scalar(select(RunRow).where(RunRow.project_id == project_id))
+        if run is None:
+            return graph.build(project, [], [])
+        rows = s.scalars(select(EventRow).where(EventRow.run_id == run.id).order_by(EventRow.id))
+        events = [{**r.payload, "ts": r.ts} for r in rows]
+        found = graph.read_artifacts(get_settings().artifacts_dir, run.id)
+        return graph.build(project, events, found, web_calls=run.web_calls)
 
 
 @router.post("/projects/{project_id}/watch/check")

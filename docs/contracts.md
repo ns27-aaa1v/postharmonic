@@ -26,6 +26,19 @@ Citations in `report_md`, in `HypothesisVerdict.evidence` and in hypothesis text
 
 `report_md` is rendered as Markdown with raw HTML disabled.
 
+### Graph view: `GET /api/projects/{id}/graph`
+
+Returns `Graph` (`api/app/graph.py`). Poll it like the project while the run is live; it is built from recorded data only (plan, run events, `jobs.jsonl` provenance, saved artifacts), never from an LLM, so every number in a summary was measured.
+
+| Field | Content |
+|---|---|
+| `nodes[]` | `{id, kind, label, status, summary, stats}`. Kinds and ids: `project` (`project`), `source` (`S1`…), `sandbox` (`sandbox:T1`, one per research sandbox), `hypothesis` (`H1`…, status = verdict), `experiment` (`E1`…), `job` (`job:J1`…, one per GPU training run), `artifact` (`artifact:E1`, a saved model) |
+| `edges[]` | `{source, target, kind}`: project `cites` source, project `asks` hypothesis, hypothesis `tested_by` experiment, project `runs` sandbox, sandbox `runs` experiment, experiment `ran` job, job `produced` artifact. Every edge's ends are in `nodes` |
+| `trainings[]` | `TrainingSummary` per GPU job: status, exit code, command, start and end, GPU seconds, metrics with baseline and `delta_pct`, output files and bytes, and `summary`, e.g. "J2 on E1: done after 3m29s GPU; exact_match 0.862 vs baseline 0.412 (+109.2%)" |
+| `sandboxes[]` | `SandboxSummary` per sandbox: status, duration, GPU used of budget, jobs total, ok and failed, experiments done, web calls, credits, verdict counts, each experiment's best metric, models saved, and `summary`, e.g. "T1 done after 11m00s: 2 GPU jobs (2 ok, 0 failed), 7.5 of 10 GPU-min; 1 refuted, 1 supported; best E1 exact_match 0.862 vs baseline 0.412 (+109.2%)" |
+
+During a run, jobs come from the live events (start, end, GPU seconds, metrics); once it ends, `jobs.jsonl` fills in exit codes and outputs. Today a run has one sandbox, `T1`; multi-track runs add one `sandbox` node per track.
+
 ## 2. API ↔ infra
 
 ### Environment

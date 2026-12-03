@@ -238,3 +238,94 @@ class CheckoutOut(BaseModel):
 
 class DesktopOut(BaseModel):
     url: str
+
+
+# --- Graph view: GET /api/projects/{id}/graph -------------------------------------------------
+
+GraphNodeKind = Literal[
+    "project", "source", "sandbox", "hypothesis", "experiment", "job", "artifact"
+]
+GraphEdgeKind = Literal["cites", "runs", "asks", "tested_by", "ran", "produced"]
+
+
+class GraphNode(BaseModel):
+    id: str  # "project", "S1", "sandbox:T1", "H1", "E1", "job:J1", "artifact:E1"
+    kind: GraphNodeKind
+    label: str
+    status: str | None = None
+    summary: str  # one line, built from recorded data only
+    stats: dict[str, float | int | str | None] = {}
+
+
+class GraphEdge(BaseModel):
+    source: str
+    target: str
+    kind: GraphEdgeKind
+
+
+class MetricSummary(BaseModel):
+    experiment_id: str
+    name: str
+    value: float
+    baseline: float | None = None
+    delta_pct: float | None = None  # (value - baseline) / |baseline| * 100
+    job_id: str | None = None
+
+
+class TrainingSummary(BaseModel):
+    """One GPU job: what it ran, how long, what it measured and wrote."""
+
+    job_id: str
+    experiment_id: str
+    status: Literal["running", "done", "failed"]
+    exit_code: int | None = None
+    command: str | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    gpu_seconds: float = 0
+    metrics: list[MetricSummary] = []
+    output_files: int = 0
+    output_bytes: int = 0
+    summary: str
+
+
+class Artifact(BaseModel):
+    experiment_id: str
+    size: int
+    sha256: str
+    path: str  # on the CPU host, under ARTIFACTS_DIR
+
+
+class SandboxSummary(BaseModel):
+    """One research sandbox (track): one Boat VM and its agent."""
+
+    id: str  # "T1"
+    status: RunStatus
+    started_at: datetime
+    ended_at: datetime | None = None
+    duration_seconds: float
+    gpu_seconds: float
+    gpu_budget_seconds: int
+    jobs_total: int
+    jobs_done: int
+    jobs_failed: int
+    experiments_total: int
+    experiments_done: int
+    web_calls: int = 0
+    credits_reserved: int
+    credits_charged: int | None = None
+    verdicts: dict[str, int] = {}  # supported / refuted / inconclusive -> count
+    best: list[MetricSummary] = []  # each experiment's metric with the largest change vs baseline
+    artifacts: int = 0
+    summary: str
+
+
+class Graph(BaseModel):
+    project_id: str
+    question: str
+    status: ProjectStatus
+    generated_at: datetime
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+    sandboxes: list[SandboxSummary]
+    trainings: list[TrainingSummary]
