@@ -5,6 +5,7 @@
   job TOKEN -- CMD...             a job the API's scheduler placed on GPU shares; runs alongside other jobs
   fetch RUN EXP                   tar of the experiment's out/ directory
   put RUN NAME                    stdin tar becomes /data/shared/RUN/NAME, a dataset other tracks can read
+  get RUN NAME                    tar of the dataset /data/shared/RUN/NAME (exit 5 if there is none)
 
 Installed at /opt/ph/run-job, with this line in ph's authorized_keys (contracts.md, GPU box):
     command="/opt/ph/run-job",no-port-forwarding,no-pty,no-agent-forwarding <key>
@@ -37,7 +38,7 @@ GPU_COUNT_FILE = pathlib.Path(os.environ.get("PH_GPU_COUNT_FILE", "/opt/ph/gpu_c
 PUT_CAP_BYTES = int(os.environ.get("PH_PUT_CAP_BYTES", str(200 * 1024 * 1024)))
 MAX_JOB_TIMEOUT = 3600
 SAFE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-USAGE = "usage: run RUN EXP TIMEOUT -- CMD... | job TOKEN -- CMD... | fetch RUN EXP | put RUN NAME"
+USAGE = "usage: run RUN EXP TIMEOUT -- CMD... | job TOKEN -- CMD... | fetch RUN EXP | put RUN NAME | get RUN NAME"
 QUIET = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
 
@@ -51,11 +52,11 @@ def _parse(raw: str):
     verb = args[0]
     if verb == "job":
         return args if len(args) >= 4 and args[2] == "--" else None
-    if len(args) < 3 or verb not in ("run", "fetch", "put") or not (SAFE.match(args[1]) and SAFE.match(args[2])):
+    if len(args) < 3 or verb not in ("run", "fetch", "put", "get") or not (SAFE.match(args[1]) and SAFE.match(args[2])):
         return None
     if verb == "run" and not (len(args) >= 6 and args[3].isdigit() and args[4] == "--"):
         return None
-    if verb in ("fetch", "put") and len(args) != 3:
+    if verb in ("fetch", "put", "get") and len(args) != 3:
         return None
     return args
 
@@ -213,6 +214,12 @@ def main() -> int:
         out = DATA / "exp" / args[1] / args[2] / "out"
         out.mkdir(parents=True, exist_ok=True)
         return subprocess.call(["tar", "-C", str(out), "-cf", "-", "."])
+    if args[0] == "get":
+        d = DATA / "shared" / args[1] / args[2]
+        if not d.is_dir():
+            print(f"no dataset {args[1]}/{args[2]}", file=sys.stderr)
+            return 5
+        return subprocess.call(["tar", "-C", str(d), "-cf", "-", "."])
     return {"run": _run, "job": _job, "put": _put}[args[0]](args)
 
 

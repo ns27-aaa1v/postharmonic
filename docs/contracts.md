@@ -71,13 +71,15 @@ Reached only as `ph@<GPU_HOST>`, whose `authorized_keys` line is `command="/opt/
 | `fetch <run_id> <exp_id>` | nothing | tar of `/data/exp/<run_id>/<exp_id>/out/` | 0 |
 | `job <token> -- <cmd...>` (pivot, multi-track) | tar of the experiment directory | the job's output, streamed | the job's code; 124 on timeout; 3 if the token is refused |
 | `put <run_id> <name>` (pivot) | tar of a dataset, at most 200 MB | nothing | 0; 4 if it exists, escapes or is too big |
+| `get <run_id> <name>` (pivot) | nothing | tar of `/data/shared/<run_id>/<name>/` | 0; 5 if there is no such dataset |
 
 - `job` runs without the global lock, pinned to the token's devices (`--gpus "device=…"`) with `PH_MEM_FRACTION`, `PH_JOB_ID`, `PH_RUN_ID` and `PH_SHARED` set. Mounts: its experiment directory (read-write), `/data/hf`, `/data/tmp`, `/data/cache` (read-only) and `/data/shared/<run_id>` (read-only). The job applies `torch.cuda.set_per_process_memory_fraction(float(os.environ["PH_MEM_FRACTION"]))` itself.
 - Job token: `<payload>.<sig>`. The payload is base64url (no padding) of JSON `{"job", "run", "exp", "dev": [int], "mem": 0–1, "timeout": ≤3600, "exp_at": unix}`. The sig is base64url HMAC-SHA256 of the payload string under `JOB_TOKEN_SECRET`, the same value as `/opt/ph/job.secret` on the box. The reference minting code is `mint()` in `infra/gpu/test_run_job.py`.
 - `put` extracts with Python's `data` filter into a temporary directory and renames it into place, so a dataset is either complete or absent; datasets are immutable.
+- Listings: `infra/gpu/collect.py` (or its `collect()`) on the CPU host copies a model (`fetch`) or a dataset (`get`) to `/srv/artifacts/<listing_id>/artifact.tar` with `artifact.json {kind, run, name, size, sha256}`. It refuses past 500 MB and never leaves a partial file.
 - IDs match `[A-Za-z0-9_-]{1,64}`.
 - `run` unpacks into `/data/exp/<run_id>/<exp_id>/`, takes `/data/gpu.lock` (one job at a time), and runs `<cmd>` with that directory as the working directory inside `halo:hopper-1.3.0`, with `/data` mounted and `HF_HOME=/data/hf`.
-- The box holds the image, a warm `/data/hf` cache with `Qwen/Qwen3-0.6B` and `fancyzhx/ag_news`, the tokenized TinyStories slice in `/data/cache/tinystories/`, and one secret: `/opt/ph/job.secret`, readable only by `ph`, which can verify job tokens but grants nothing else.
+- The box holds the image, a warm `/data/hf` cache with `Qwen/Qwen3-0.6B` and `fancyzhx/ag_news`, the tokenized TinyStories slice in `/data/cache/tinystories/` (only with `PH_PREP_TINYSTORIES=1`), and one secret: `/opt/ph/job.secret`, readable only by `ph`, which can verify job tokens but grants nothing else.
 - Ready means `docker run --rm --gpus all halo:hopper-1.3.0 nvidia-smi` succeeds and the Halo smoke job from the runbook has passed.
 
 ### Boat base VM

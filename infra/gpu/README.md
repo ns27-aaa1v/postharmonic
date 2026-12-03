@@ -32,6 +32,15 @@ ssh -i ph_gpu ph@$IP true          # refused with the usage line: the key reache
 
 The full readiness check is the demo through `ph gpu` from a Boat VM.
 
+## Copy an artifact to the CPU host (listings)
+
+```bash
+python infra/gpu/collect.py $IP ph_gpu model   RUN EXP  /srv/artifacts/<listing_id>   # out/ via fetch
+python infra/gpu/collect.py $IP ph_gpu dataset RUN NAME /srv/artifacts/<listing_id>   # /data/shared via get
+```
+
+Writes `artifact.tar` and `artifact.json` (size, sha256). Refused past 500 MB (`PH_ARTIFACT_CAP_BYTES`).
+
 ## Take it down
 
 ```bash

@@ -61,7 +61,8 @@ def _tar(files: dict[str, bytes]) -> bytes:
 def test_rejects_unknown_and_malformed_commands(tmp_path):
     for command in ["", "bash -c id", "fetch ../x E1", "fetch run-1 E1;id", "run run-1 E1 abc -- true",
                     "run run-1 E1 60 true", "run run-1 E1 60 --", "job tok", "job tok true",
-                    "put run-1", "put ../x d", "put run-1 d extra"]:
+                    "put run-1", "put ../x d", "put run-1 d extra",
+                    "get run-1", "get ../x d", "get run-1 .d"]:
         assert _call(tmp_path, command).returncode == 2, command
     assert not (tmp_path / "data" / "exp").exists()
 
@@ -131,3 +132,13 @@ def test_put_refuses_escape_overwrite_and_size(tmp_path):
     assert big.returncode == 4
     leftovers = [p.name for p in (tmp_path / "data" / "shared" / "run-1").iterdir()]
     assert sorted(leftovers) == ["ok"]
+
+
+def test_get_returns_a_put_dataset_and_refuses_missing(tmp_path):
+    assert _call(tmp_path, "put run-1 ds", stdin=_tar({"shard0.npz": b"abc"})).returncode == 0
+    res = _call(tmp_path, "get run-1 ds")
+    assert res.returncode == 0, res.stderr
+    with tarfile.open(fileobj=io.BytesIO(res.stdout)) as tar:
+        assert tar.extractfile("./shard0.npz").read() == b"abc"
+    assert _call(tmp_path, "get run-1 nope").returncode == 5
+    assert not (tmp_path / "data" / "shared" / "run-1" / "nope").exists()
