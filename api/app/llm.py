@@ -109,8 +109,14 @@ async def write_queries(question: str) -> list[str]:
 
 
 async def make_plan(question: str, sources: list[Source]) -> PlanDraft:
+    # PlanDraft's validator sends each rejected draft back with the reason. With pydantic-ai's
+    # default single retry, a cart-pole question failed planning on the deployed site, though
+    # the same call passed first time locally.
     agent = Agent(
-        _model(get_settings().planner_model), output_type=PlanDraft, instructions=PLANNER_RULES
+        _model(get_settings().planner_model),
+        output_type=PlanDraft,
+        instructions=PLANNER_RULES,
+        retries=3,
     )
     context = "\n".join(
         f"[{s.id}] {s.title} ({s.read_depth} text): {s.claim} Method: {s.method} Numbers: {s.key_numbers}"
