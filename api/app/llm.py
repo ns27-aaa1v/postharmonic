@@ -11,8 +11,16 @@ from app.config import get_settings
 from app.schemas import Hypothesis, PlannedExperiment, Source
 
 MAX_PLAN_GPU_MINUTES = 10
-# What score.py on the GPU box reports; a plan measuring anything else cannot be verdicted.
-METRICS = ("exact_match", "lenient_match")
+# What score.py on the GPU box and the cart-pole template (harness/templates/sim.gd) report; a
+# plan measuring anything else cannot be verdicted.
+METRICS = (
+    "exact_match",
+    "lenient_match",
+    "seconds_balanced",
+    "mean_abs_theta_deg",
+    "max_abs_x",
+    "mean_abs_force",
+)
 _BRACKET = re.compile(r"\[([^\]]*)\]")
 _SID = re.compile(r"\bS\d+\b")
 

@@ -277,6 +277,16 @@ def test_check_9_accepts_a_per_rank_metric_of_the_planned_measure(tmp_path, monk
     assert any("H1" in p for p in ph.check_results(tmp_path))
 
 
+def test_check_9_accepts_a_per_config_simulation_metric(tmp_path, monkeypatch):
+    # sim.sh writes out/<config>.json, and BRIEF names its metrics <measures>_<config>.
+    _measured(tmp_path, monkeypatch, results=_results(cite="[E1:seconds_balanced_angle_only]"))
+    plan = json.loads((tmp_path / "plan.json").read_text())
+    plan["experiments"][0]["measures"] = "seconds_balanced"
+    (tmp_path / "plan.json").write_text(json.dumps(plan))
+    ph.main(["metric", "E1", "seconds_balanced_angle_only", "9.67", "--from", "out/score.json"])
+    assert not any("H1" in p for p in ph.check_results(tmp_path))
+
+
 class _WebStub(http.server.BaseHTTPRequestHandler):
     """Plays the API's /api/runs/<run>/web/<kind> endpoints; replies are set per test by kind."""
 
