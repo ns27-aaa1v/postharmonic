@@ -27,3 +27,8 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# Spike scripts are kept as smoke tests, not maintained code.
+"scripts/*" = ["E", "B", "SIM", "UP"]
+"app/fixtures.py" = ["E501"]  # placeholder prose in string literals

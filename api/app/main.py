@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
 from app.db import Base, get_engine
+from app.routes import router
 
 
 @asynccontextmanager
@@ -20,6 +21,7 @@ def _operation_id(route: APIRoute) -> str:
 
 
 app = FastAPI(title="postharmonic", lifespan=lifespan, generate_unique_id_function=_operation_id)
+app.include_router(router)
 
 
 @app.get("/api/health")
