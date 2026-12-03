@@ -115,3 +115,13 @@ def test_video_is_served_whole_and_by_range(client):
     assert tail.status_code == 206 and tail.content == VIDEO[700:]
     assert client.get(url, headers={"Range": "bytes=5000-"}).status_code == 416
     assert client.get("/api/projects/p1/media/E1/other.mp4").status_code == 404
+
+
+def test_finish_passes_validated_jobs_to_media_collect():
+    """finish_step must hand media.collect Job models: raw jobs.jsonl dicts have no .outputs."""
+    import inspect
+
+    from app import workflows
+
+    src = inspect.getsource(workflows.finish_step)
+    assert "media.collect(sid, prov.jobs" in src and "media.collect(sid, jobs)" not in src
