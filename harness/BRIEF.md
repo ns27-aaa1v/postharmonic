@@ -11,7 +11,7 @@ You run the approved plan in `/work/plan.json`. The run is complete only when `p
 | `/work/plan.json` | The approved hypotheses and experiments. Each experiment names the hypothesis it tests and what it measures. |
 | `/work/sources.json` | The literature map, `S1` to `S8`. `ph sources` lists them with their read depth. |
 | `/work/papers/S#.md` | The full text of each source. |
-| `/work/templates/` | `experiment.sh`, `prep_agnews.py`, `config.yaml`, `score.py`: the experiment files to copy into `/work/exp/<id>/` and adapt. They run only on the GPU box, through `ph gpu`; the exact commands are under "Running an experiment". `sim.gd`, `sim.sh` and `sim.json` are a cart-pole simulation that runs on this VM; see "Simulations". |
+| `/work/templates/` | `experiment.sh`, `prep_agnews.py`, `config.yaml`, `score.py`: the experiment files to copy into `/work/exp/<id>/` and adapt. They run only on the GPU box, through `ph gpu`; the exact commands are under "Running an experiment". `sim.gd`, `sim.sh` and `sim.json` are a cart-pole simulation that runs on this VM; see "Simulations". `mj.py`, `mj.sh`, `mj.json` and `mj_randomized.json` are a MuJoCo Hopper dynamics experiment that also runs on this VM. |
 | `/work/exp/<id>/` | One directory per experiment. Jobs run here; files a job writes under `out/` are its outputs. |
 | `/work/results.json` | You write this. Shape below. |
 | `/work/report.md` | You write this. Markdown, with citations. |
@@ -83,6 +83,29 @@ ph run E1 -- bash sim.sh --render angle_only.json         # a config you wrote, 
 ```
 
 Each run writes `out/<config>.json` with `balanced`, `seconds_balanced`, `failure` (`angle` past 12° or `track` past 2.4 m), `mean_abs_theta_deg`, `max_abs_x` and `mean_abs_force`. Record one metric per configuration and measure, named `<measures>_<config>`, for example `ph metric E1 seconds_balanced_angle_only <value> --from out/angle_only.json`; `ph finish` accepts `[E1:seconds_balanced_angle_only]` as citing the plan's `seconds_balanced`. `--render` also writes `out/<config>.mp4`, a 3D video of that run, and takes a few minutes. Render when the question asks to see the behaviour, and then render the configurations the verdicts rest on.
+
+For a question about friction, contact, sim-to-real, domain randomization or learned dynamics models, `/work/templates/` holds a MuJoCo Hopper experiment: `mj.py`, `mj.sh`, and two configs, `mj.json` (one friction, the baseline) and `mj_randomized.json` (`train_friction` [0.5, 1.6]). Random-action rollouts of Gymnasium Hopper-v5, with every contact's friction scaled by a factor drawn from `train_friction`, train a ridge-regression dynamics model of the state change. Its error is measured on held-out rollouts from the training range and from `test_friction`, a range never trained on. Settings: `train_friction`, `test_friction`, `episodes`, `steps`, `seed`. It also runs on this VM's CPU, in seconds:
+
+```bash
+mkdir -p /work/exp/E1 && cp /work/templates/mj.* /work/exp/E1/
+ph run E1 -- bash mj.sh                                   # mj.json, metrics only
+ph run E1 -- bash mj.sh --render mj_randomized.json       # a config you wrote or edited, plus a video
+```
+
+Each run writes `out/<config>.json` with `pred_mse_seen`, `pred_mse_unseen`, `generalization_gap` (unseen over seen), `train_transitions`, `mean_episode_steps` and `seconds`. Record one metric per configuration and measure, named `<measures>_<config>`, for example `ph metric E1 pred_mse_unseen_randomized <value> --from out/mj_randomized.json`; `ph finish` accepts `[E1:pred_mse_unseen_randomized]` as citing the plan's `pred_mse_unseen`. `--render` also writes `out/<config>.mp4`, one episode at the unseen friction. The effect of randomization is small and varies with the seed: run several seeds before calling it a difference.
+
+## Time Machine study
+
+For a market, adoption or sentiment question, or "how has X changed over time", `/work/templates/` holds a Time Machine study: `tm.py`, `tm.sh` and `tm.json` with the `query`, the `as_of` dates, `support_terms` and `oppose_terms`. The same search runs once per date with `ph web search --as-of`, which answers with the web as it was then, so time is an axis of the dataset. A term matches whole words, case ignored; a trailing `*` makes it a prefix (`adopt*` matches "adoption"). Write the plan's query, dates (4 to 8; each is one of your 30 web calls) and terms into a config. Collect yourself, outside `ph run`, then score on this VM's CPU with `ph run`:
+
+```bash
+mkdir -p /work/exp/E1 && cp /work/templates/tm.* /work/exp/E1/ && cd /work/exp/E1
+# write adoption.json from tm.json: query, as_of dates, terms
+python3 tm.py collect adoption.json        # one ph web search --as-of per date, copied to raw/<date>.json
+ph run E1 -- bash tm.sh adoption.json      # scores raw/*.json, seconds
+```
+
+`collect` skips dates already in `raw/`, so rerunning it after a failure costs only the missing dates. The scoring job lists `raw/*.json` as its inputs, so every row traces to a dated search. Each result is labelled `support` when more support terms than oppose terms match its title and snippet, `oppose` when fewer, else `neutral`; results the archive acquired after their `as_of` date are dropped and counted. The run writes the dataset to `out/<config>.csv` and `.jsonl` (`as_of`, `rank`, `url`, `title`, `published_at`, `acquired_at`, `stance`) and the metrics to `out/<config>.json`: `per_date` (`n_results`, `n_support`, `n_oppose`, `support_share` = support / (support + oppose)), `support_share_first`, `support_share_latest`, `support_share_change` (latest minus first) and `support_share_trend` (least-squares slope per year). Fewer than two dates with a share writes no metrics: collect more dates or widen the terms. Record one metric per configuration and measure, named `<measures>_<config>`, for example `ph metric E1 support_share_trend_adoption <value> --from out/adoption.json`; `ph finish` accepts `[E1:support_share_trend_adoption]` as citing the plan's `support_share_trend`. In `report.md`, give the share per date in a table with its `[E1:support_share_trend_<config>]` citation in the same paragraph, name two or three results per date with their URL and `as_of` date as evidence (they are not `[S#]` sources), and state the keyword rule and the result count per date as limitations.
 
 ## Citations
 

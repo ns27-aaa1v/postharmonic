@@ -164,3 +164,22 @@ def test_each_config_writes_its_own_metrics(tmp_path):
     assert res.returncode == 0, res.stderr
     assert json.loads((exp / "out" / "sim.json").read_text())["balanced"]
     assert not json.loads((exp / "out" / "angle_only.json").read_text())["balanced"]
+
+
+def test_the_mujoco_configs_differ_only_in_train_friction():
+    base = json.loads((TEMPLATES / "mj.json").read_text())
+    rand = json.loads((TEMPLATES / "mj_randomized.json").read_text())
+    assert base["train_friction"] == [1.0, 1.0]
+    assert rand["train_friction"] == [0.5, 1.6]
+    assert {k for k in base if base[k] != rand[k]} == {"title", "train_friction"}
+    for c in (base, rand):
+        lo, hi = c["test_friction"]
+        assert 0 < lo <= hi < c["train_friction"][1]
+        assert c["env"] == "Hopper-v5" and c["episodes"] > 0 and c["steps"] > 0
+
+
+@pytest.mark.parametrize("arg", ["--bogus", "../x.json", "a b.json", "notjson"])
+def test_mj_sh_rejects_bad_arguments(tmp_path, arg):
+    res = subprocess.run(["bash", str(TEMPLATES / "mj.sh"), arg], cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert res.returncode == 2
+    assert "bad argument" in res.stderr

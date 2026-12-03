@@ -1,0 +1,10 @@
+{
+ "title": "Hopper: one friction, test on unseen low friction",
+ "env": "Hopper-v5",
+ "train_friction": [1.0, 1.0],
+ "test_friction": [0.25, 0.4],
+ "episodes": 200,
+ "steps": 200,
+ "seed": 0,
+ "ridge": 0.001
+}
