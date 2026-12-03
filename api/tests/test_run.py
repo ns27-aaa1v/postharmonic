@@ -183,3 +183,18 @@ def test_gpu_key_file_ends_with_one_newline():
     pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"
     assert gpu_key_file(pem) == pem + "\n"  # .env loaders drop it; ssh refuses the key without it
     assert gpu_key_file(pem + "\n\n") == pem + "\n"
+
+
+def test_a_cpu_job_ending_marks_its_experiment_done_or_failed():
+    from app.runlog import fold
+
+    events = [
+        {"type": "experiment", "experiment_id": "E1", "job_id": "J1", "status": "running",
+         "message": "J1 started: bash mj.sh mj.json"},
+        {"type": "step", "experiment_id": "E1", "job_id": "J1", "message": "J1 exited 0"},
+        {"type": "experiment", "experiment_id": "E2", "job_id": "J2", "status": "running",
+         "message": "J2 started: bash mj.sh bad.json"},
+        {"type": "step", "experiment_id": "E2", "job_id": "J2", "message": "J2 exited 2"},
+        {"type": "step", "experiment_id": "E2", "message": "web search: exited 0 results"},
+    ]  # fmt: skip
+    assert {x.id: x.status for x in fold(events)} == {"E1": "done", "E2": "failed"}
