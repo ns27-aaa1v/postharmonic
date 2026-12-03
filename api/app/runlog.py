@@ -1,6 +1,6 @@
 import json
 
-from app.schemas import Metric, RunExperiment
+from app.schemas import ExperimentResult, Findings, Job, Metric, Provenance, RunExperiment
 
 
 def split_complete_lines(chunk: bytes) -> tuple[list[bytes], int]:
@@ -44,3 +44,21 @@ def fold(events: list[dict]) -> list[RunExperiment]:
                 )
             ]
     return list(exps.values())
+
+
+def findings_from(results: dict, report_md: str, jobs: list[dict]) -> Findings:
+    """Raises ValueError (pydantic's ValidationError is one) when results.json is malformed."""
+    experiments = [ExperimentResult.model_validate(x) for x in results.get("experiments", [])]
+    valid_jobs = []
+    for j in jobs:
+        try:
+            valid_jobs.append(Job.model_validate(j))
+        except ValueError:
+            continue  # ph writes jobs.jsonl; a torn last line is not worth failing the run over
+    return Findings(
+        hypotheses=results.get("hypotheses", []),
+        experiments=experiments,
+        report_md=report_md,
+        next_directions=results.get("next_directions", []),
+        provenance=Provenance(jobs=valid_jobs, metrics=[m for x in experiments for m in x.metrics]),
+    )

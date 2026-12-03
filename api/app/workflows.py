@@ -2,17 +2,26 @@
 and every step is safe to re-run after a restart."""
 
 import asyncio
+import base64
 import hashlib
+import io
+import json
+import tarfile
+import time
+from datetime import UTC, datetime
+from pathlib import Path
 from urllib.parse import urlparse
 
 from dbos import DBOS
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import pricing
-from app.clients import keenable
+from app import ledger, pricing, runlog
+from app.clients import boat, creem, keenable
+from app.config import get_settings
 from app.db import get_engine
 from app.llm import PlanDraft, make_plan, score_relevance, write_queries
-from app.models import ProjectRow
+from app.models import EventRow, ProjectRow, RunRow
 from app.schemas import Limits, Plan, Source
 from app.sources import fulltext_urls, quote_in, read_depth
 
@@ -157,3 +166,241 @@ async def prepare_project(project_id: str, question: str) -> None:
         await plan_step(project_id, question, sources)
     except Exception as e:  # noqa: BLE001
         await fail_step(project_id, "plan", type(e).__name__, str(e)[:300])
+
+
+# The run (contracts.md 2 and 5.3). The API owns the clock: the wall-clock cap and the
+# no-progress kill are decided here, outside the VM, so the agent cannot talk past them.
+
+HARNESS = Path(__file__).resolve().parents[2] / "harness"
+POLL_WINDOW_S = 30
+NO_PROGRESS_S = 8 * 60
+
+
+def _run(s: Session, run_id: str) -> RunRow:
+    return s.get(RunRow, run_id)
+
+
+def _bundle(project: ProjectRow, gpu_key: str) -> bytes:
+    """One gzip tar: the harness under harness/, the run's files under work/."""
+    files: dict[str, bytes] = {}
+    for name in ("ph", "run.sh", "bootstrap.sh"):
+        files[f"harness/{name}"] = (HARNESS / name).read_bytes()
+    brief = (HARNESS / "BRIEF.md").read_text().replace("{question}", project.question)
+    files["work/BRIEF.md"] = brief.encode()
+    files["work/plan.json"] = json.dumps(project.plan, indent=1).encode()
+    files["work/sources.json"] = json.dumps(project.sources, indent=1).encode()
+    for sid, text in (project.papers or {}).items():
+        files[f"work/papers/{sid}.md"] = text.encode()
+    for f in (HARNESS / "templates").iterdir():
+        files[f"work/templates/{f.name}"] = f.read_bytes()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o755 if name.startswith("harness/") else 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+@DBOS.step()
+async def launch_step(run_id: str) -> str:
+    st = get_settings()
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        sid = run.sandbox_id
+        if sid is None:
+            # Stored before anything else, so a re-run of this step reuses the VM.
+            sid = await boat.create({"postharmonic-run": run_id})
+            run.sandbox_id = sid
+            s.commit()
+        project = s.get(ProjectRow, run.project_id)
+        bundle = _bundle(project, st.gpu_ssh_private_key.get_secret_value())
+        budget = run.gpu_budget_seconds
+    code, _ = await boat.exec(sid, "test -e /work/agent.jsonl", timeout=10)
+    if code == 0:
+        return sid  # already started by an earlier attempt
+    await boat.upload(sid, "/tmp/ph.tgz", bundle)
+    key_b64 = base64.b64encode(st.gpu_ssh_private_key.get_secret_value().encode()).decode()
+    code, out = await boat.exec(
+        sid,
+        "set -e; rm -rf /tmp/ph && mkdir -p /tmp/ph && tar -xzf /tmp/ph.tgz -C /tmp/ph"
+        " && cd /tmp/ph/harness && bash bootstrap.sh"
+        " && cp -r /tmp/ph/work/. /work/ && chown -R ph:ph /work",
+        env={"PH_GPU_KEY_B64": key_b64},
+        timeout=180,
+    )
+    if code != 0:
+        raise RuntimeError(f"bootstrap failed ({code}): {out[-300:]}")
+    await boat.start_detached(
+        sid,
+        "/opt/ph/run.sh",
+        user="ph",
+        env={
+            "PH_RUN_ID": run_id,
+            "PH_GPU_HOST": st.gpu_host,
+            "PH_GPU_KEY": "/home/ph/.ssh/gpu",
+            "PH_GPU_BUDGET_S": str(budget),
+            "PH_MODEL": st.agent_model,
+            "PH_MAX_TURNS": str(st.agent_max_turns),
+            "ANTHROPIC_API_KEY": st.anthropic_api_key.get_secret_value(),
+        },
+    )
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        run.status = "running"
+        run.last_event_at = datetime.now(UTC)
+        s.commit()
+    return sid
+
+
+async def _ingest(sid: str, run_id: str, name: str, source: str) -> list[dict]:
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        offset = run.agent_offset if source == "agent" else run.events_offset
+    chunk = await boat.read_file(sid, f"/work/{name}", offset)
+    lines, used = runlog.split_complete_lines(chunk)
+    if not used:
+        return []
+    events = runlog.parse(lines)
+    now = datetime.now(UTC)
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        seq = run.agent_seq if source == "agent" else run.events_seq
+        for e in events:
+            seq += 1
+            s.add(EventRow(run_id=run_id, source=source, seq=seq, ts=now, payload=e))
+        if source == "agent":
+            run.agent_offset, run.agent_seq = offset + used, seq
+        else:
+            run.events_offset, run.events_seq = offset + used, seq
+        if events:
+            run.last_event_at = now
+        s.commit()
+    return events
+
+
+@DBOS.step()
+async def poll_step(run_id: str) -> dict:
+    """Reads new lines for up to POLL_WINDOW_S. Returns done, and the seconds since start and
+    since the last job or metric, so the workflow can apply the caps without reading a clock."""
+    with Session(get_engine()) as s:
+        sid = _run(s, run_id).sandbox_id
+    done = False
+    deadline = time.monotonic() + POLL_WINDOW_S
+    while time.monotonic() < deadline and not done:
+        await _ingest(sid, run_id, "agent.jsonl", "agent")
+        new = await _ingest(sid, run_id, "events.jsonl", "run")
+        done = any(e.get("type") == "done" for e in new)
+        if not done:
+            await asyncio.sleep(3)
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        rows = s.scalars(
+            select(EventRow.payload).where(EventRow.run_id == run_id, EventRow.source == "run")
+        ).all()
+        exps = runlog.fold(list(rows))
+        run.experiments = [x.model_dump(mode="json") for x in exps]
+        run.gpu_seconds = sum(x.gpu_seconds for x in exps)
+        progress = [
+            r
+            for r in s.scalars(
+                select(EventRow).where(EventRow.run_id == run_id, EventRow.source == "run")
+            ).all()
+            if r.payload.get("type") in ("experiment", "metric", "heartbeat")
+        ]
+        last = max((r.ts for r in progress), default=run.started_at)
+        s.commit()
+        now = datetime.now(UTC)
+        return {
+            "done": done,
+            "elapsed": (now - _aware(run.started_at)).total_seconds(),
+            "idle": (now - _aware(last)).total_seconds(),
+        }
+
+
+def _aware(t: datetime) -> datetime:
+    return t if t.tzinfo else t.replace(tzinfo=UTC)  # SQLite drops the zone
+
+
+async def _read_all(sid: str, path: str) -> bytes:
+    out, offset = b"", 0
+    while True:
+        chunk = await boat.read_file(sid, path, offset)
+        out += chunk
+        offset += len(chunk)
+        if len(chunk) < 262144:
+            return out
+
+
+@DBOS.step()
+async def finish_step(run_id: str, stop_reason: str | None) -> None:
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        sid, project_id = run.sandbox_id, run.project_id
+    findings, failure = None, None
+    try:
+        raw_results = await _read_all(sid, "/work/results.json")
+        report = (await _read_all(sid, "/work/report.md")).decode(errors="replace")
+        jobs = runlog.parse(
+            runlog.split_complete_lines(await _read_all(sid, "/work/jobs.jsonl"))[0]
+        )
+        findings = runlog.findings_from(json.loads(raw_results), report, jobs)
+    except (ValueError, KeyError) as e:
+        failure = {
+            "stage": "run",
+            "service": "harness",
+            "message": f"invalid results.json: {str(e)[:200]}",
+        }
+    if stop_reason:
+        failure = {"stage": "run", "service": "harness", "message": stop_reason}
+    finished = findings is not None and not stop_reason
+    with Session(get_engine()) as s:
+        run = _run(s, run_id)
+        project = s.get(ProjectRow, project_id)
+        charge = pricing.charge(run.gpu_seconds, finished, run.credits_reserved)
+        ledger.settle(s, run_id, project_id, charge, run.credits_reserved)
+        customer = ledger.last_customer(s)
+        run.status = "done" if finished else "failed"
+        run.ended_at = datetime.now(UTC)
+        run.credits_charged = charge
+        project.status = "done" if finished else "failed"
+        project.failure = failure
+        if findings is not None:
+            project.findings = findings.model_dump(mode="json")
+        s.commit()
+    if customer:
+        ref = await creem.consume(customer, charge, f"{run_id}:settle")
+        with Session(get_engine()) as s:
+            _run(s, run_id).creem_debit_ref = ref
+            s.commit()
+
+
+@DBOS.step()
+async def stop_step(run_id: str) -> None:
+    with Session(get_engine()) as s:
+        sid = _run(s, run_id).sandbox_id
+    if sid:
+        await boat.stop(sid)
+
+
+@DBOS.workflow()
+async def run_project(run_id: str) -> None:
+    cap = get_settings().run_cap_seconds
+    stop_reason = None
+    try:
+        await launch_step(run_id)
+        while True:
+            state = await poll_step(run_id)
+            if state["done"]:
+                break
+            if state["elapsed"] > cap:
+                stop_reason = f"stopped at the {cap // 60}-minute wall-clock limit"
+                break
+            if state["idle"] > NO_PROGRESS_S:
+                stop_reason = f"stopped after {NO_PROGRESS_S // 60} minutes without a job or metric"
+                break
+    except Exception as e:  # noqa: BLE001 - the run still settles and the VM still stops
+        stop_reason = f"run failed: {type(e).__name__}: {str(e)[:200]}"
+    await finish_step(run_id, stop_reason)
+    await stop_step(run_id)

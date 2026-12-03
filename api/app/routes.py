@@ -4,14 +4,14 @@ from uuid import uuid4
 
 from dbos import DBOS, SetWorkflowID
 from fastapi import APIRouter, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import fixtures, ledger
-from app.clients import creem
+from app.clients import boat, creem
 from app.config import get_settings
 from app.db import get_engine
-from app.models import ProjectRow, RunRow, WatchHitRow, WebhookEventRow
+from app.models import EventRow, ProjectRow, RunRow, WatchHitRow, WebhookEventRow
 from app.schemas import (
     CheckoutOut,
     CheckoutRequest,
@@ -21,6 +21,7 @@ from app.schemas import (
     LedgerEntry,
     NewProject,
     PackOut,
+    Plan,
     Project,
     ProjectSummary,
     Run,
@@ -29,7 +30,10 @@ from app.schemas import (
     Watch,
     WatchHit,
 )
-from app.workflows import prepare_project
+from app.workflows import prepare_project, run_project
+
+# contracts.md 5.3: two runs share the one GPU box and the Boat account.
+MAX_CONCURRENT_RUNS = 2
 
 router = APIRouter(prefix="/api")
 
@@ -98,6 +102,8 @@ def _project_out(s: Session, row: ProjectRow) -> Project:
 
 
 async def start_prepare(project_id: str, question: str) -> None:
+    if not get_settings().dbos_enabled:
+        return
     with SetWorkflowID(f"prepare-{project_id}"):
         await DBOS.start_workflow_async(prepare_project, project_id, question)
 
@@ -142,7 +148,52 @@ async def approve_project(project_id: str) -> Project:
         return _fixture(project_id).model_copy(
             update={"status": "running", "run": fixtures.RUN_RUNNING}
         )
-    raise _not_built()
+    st = get_settings()
+    with Session(get_engine()) as s:
+        row = _row(s, project_id)
+        if row.status != "planned" or not row.plan:
+            raise HTTPException(409, f"project is {row.status}, not planned")
+        running = s.scalar(
+            select(func.count())
+            .select_from(RunRow)
+            .where(RunRow.status.in_(("starting", "running")))
+        )
+        if running >= MAX_CONCURRENT_RUNS:
+            raise HTTPException(409, f"{running} runs are in progress; try again when one ends")
+        plan = Plan.model_validate(row.plan)
+        available = ledger.totals(s)[2]
+        if available < plan.reserve_credits:
+            packs = sorted(st.pricing.packs, key=lambda p: p.credits)
+            short = plan.reserve_credits - available
+            pack = next((p for p in packs if p.credits >= short), packs[-1] if packs else None)
+            raise HTTPException(
+                402,
+                Shortfall(
+                    required=plan.reserve_credits,
+                    available=available,
+                    shortfall=short,
+                    suggested_pack=pack.id if pack else "",
+                ).model_dump(),
+            )
+        run_id = uuid4().hex[:12]
+        s.add(
+            RunRow(
+                id=run_id,
+                project_id=row.id,
+                status="starting",
+                gpu_budget_seconds=plan.limits.gpu_budget_seconds,
+                credits_reserved=plan.reserve_credits,
+            )
+        )
+        s.flush()
+        ledger.hold(s, run_id, row.id, plan.reserve_credits)
+        row.status = "running"
+        s.commit()
+        out = _project_out(s, row)
+    if st.dbos_enabled:
+        with SetWorkflowID(f"run-{run_id}"):
+            await DBOS.start_workflow_async(run_project, run_id)
+    return out
 
 
 @router.get("/projects/{project_id}/events")
@@ -150,7 +201,33 @@ def list_events(project_id: str, after: int = 0) -> list[Event]:
     if _fixtures():
         _fixture(project_id)
         return [e for e in fixtures.EVENTS if e.seq > after]
-    raise _not_built()
+    with Session(get_engine()) as s:
+        _row(s, project_id)
+        rows = s.scalars(
+            select(EventRow)
+            .join(RunRow, RunRow.id == EventRow.run_id)
+            .where(RunRow.project_id == project_id, EventRow.id > after)
+            .order_by(EventRow.id)
+            .limit(500)
+        )
+        out = []
+        for r in rows:
+            p = r.payload
+            out.append(
+                Event(
+                    seq=r.id,
+                    ts=r.ts,
+                    source=r.source,
+                    type=str(p.get("type", "")),
+                    message=str(p.get("message") or p.get("text") or p.get("type", "")),
+                    experiment_id=p.get("experiment_id"),
+                    status=p.get("status"),
+                    name=p.get("name"),
+                    value=p.get("value") if isinstance(p.get("value"), int | float) else None,
+                    gpu_seconds=p.get("gpu_seconds"),
+                )
+            )
+        return out
 
 
 @router.post("/projects/{project_id}/watch/check")
@@ -174,7 +251,14 @@ async def get_desktop(project_id: str) -> DesktopOut:
     if _fixtures():
         _fixture(project_id)
         return DesktopOut(url="about:blank")
-    raise _not_built()
+    with Session(get_engine()) as s:
+        _row(s, project_id)
+        run = s.scalar(select(RunRow).where(RunRow.project_id == project_id))
+        sid = run.sandbox_id if run and run.status in ("starting", "running") else None
+    url = await boat.desktop_url(sid) if sid else None
+    if not url:
+        raise HTTPException(404, "no live desktop for this project")
+    return DesktopOut(url=url)
 
 
 @router.get("/credits")
