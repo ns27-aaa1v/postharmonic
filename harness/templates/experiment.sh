@@ -25,6 +25,12 @@ for a in "$@"; do
     exit 2
   fi
 done
+# The single-config form clears all of out/ for Halo, which would delete an earlier sweep's
+# adapters after this job had paid for training.
+if [ ${#ranks[@]} -eq 0 ] && compgen -G 'out/r[0-9]*' > /dev/null; then
+  echo "experiment.sh: out/ holds an earlier rank sweep; pass ranks, or train this config in a new experiment" >&2
+  exit 2
+fi
 absolute=(-e "s#\./data/#$dir/data/#g")
 
 mkdir -p data
