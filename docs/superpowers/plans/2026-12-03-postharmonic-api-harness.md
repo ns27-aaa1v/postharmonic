@@ -33,6 +33,15 @@
 
 ---
 
+## Amendments from `docs/contracts.md`
+
+The contracts doc came after the tasks below were written. Where they differ, the contracts doc wins, and these changes apply:
+
+- **Task 2:** `Metric` gains `id: str | None = None` (`"E1:exact_match"`) and `job_id: str | None = None`. Add `JobInput(path: str, sha256: str | None, bytes: int)`, `Job(job_id, experiment_id, kind: Literal["cpu", "gpu"], command, inputs: list[JobInput], started_at, ended_at, exit_code: int, gpu_seconds: float, log_path, outputs: list[JobInput], log_tail: list[str] = [])` and `Provenance(jobs: list[Job], metrics: list[Metric])`; `Findings` gains `provenance: Provenance | None = None`. Fixtures `fx-done` carry provenance for every metric, and the report cites `[E1:exact_match]` as well as `[S2]`.
+- **Task 6:** `PlanDraft` also rejects hypothesis text citing an `[S#]` not in the sources passed in (validate in `make_plan` after the call, regenerate once), and a total `est_gpu_minutes` above 10. `map_step` fails the project at stage `map` with fewer than 3 sources. The launcher (Task 8) uploads the sources as `/work/sources.json`.
+- **Task 7:** add Task 7b below. `run.sh` passes `--disallowedTools WebFetch,WebSearch`. `BRIEF.md` documents the `ph` commands in the contracts doc's table 4.2, the citation forms, and that the run is complete only after `ph finish` succeeds.
+- **Task 8:** `finish_step` reads `/work/jobs.jsonl` and the metric events, attaches each job's last 40 log lines, stores `Findings.provenance`, and treats findings as valid only when a `finished` event precedes `done`. It re-runs the 4.4 checks with `harness/ph`'s `check_results` logic ported into `app/runlog.py` (same rules, same messages).
+
 ## File map (this repo)
 
 | Path | Responsibility |
@@ -1384,6 +1393,240 @@ The waiting time on the lock counts against the job's budget, because `ph` measu
 - [ ] **Step 8: Copy the Halo runbook's `prep_agnews.py`, `config.yaml` and `score.py` into `harness/templates/`**, with `output_dir` and `dataset` paths relative to the experiment directory (`./out`, `./data/train.jsonl`), because `run-job` runs in `/data/exp/<run>/<exp>`. Hand `run-job` and the templates to the infra lane, and run the demo sequence once through `ph gpu` from a Boat VM.
 
 - [ ] **Step 9: Commit.**
+
+---
+
+### Task 7b: Provenance and citation tools in `ph`
+
+**Files:**
+- Modify: `harness/ph`, `harness/test_ph.py`
+
+**Interfaces:**
+- Consumes: `emit`, `gpu` from Task 7.
+- Produces: `ph sources [S#]`, `ph run <exp> -- <cmd>`, `ph metric <exp> <name> <value> --from <path> [--baseline v]`, `ph note <text>`, `ph finish`; `/work/jobs.jsonl`; metric events with `id`, `job_id`, `artifact`; `check_results(work: Path) -> list[str]` (empty means valid).
+
+- [ ] **Step 1: Write the failing tests** (append to `harness/test_ph.py`).
+
+```python
+def _job(tmp_path, exp="E1", out_name="score.json", payload='{"exact": 0.862}'):
+    exp_dir = tmp_path / "exp" / exp
+    (exp_dir / "out").mkdir(parents=True, exist_ok=True)
+    (exp_dir / "make.sh").write_text(f"echo '{payload}' > out/{out_name}\n")
+    assert ph.main(["run", exp, "--", "bash", "make.sh"]) == 0
+
+
+def _base(tmp_path, monkeypatch):
+    monkeypatch.setenv("PH_WORK", str(tmp_path))
+    (tmp_path / "sources.json").write_text(json.dumps([{"id": "S2", "title": "t", "url": "u", "quote": "q"}]))
+    (tmp_path / "plan.json").write_text(json.dumps({"hypotheses": [{"id": "H1", "text": "x"}]}))
+
+
+def test_run_records_a_job_with_hashed_inputs_and_outputs(tmp_path, monkeypatch):
+    _base(tmp_path, monkeypatch)
+    _job(tmp_path)
+    job = json.loads((tmp_path / "jobs.jsonl").read_text().splitlines()[-1])
+    assert job["job_id"] == "J1" and job["exit_code"] == 0 and job["kind"] == "cpu"
+    assert [i["path"] for i in job["inputs"]] == ["make.sh"] and job["inputs"][0]["sha256"]
+    assert [o["path"] for o in job["outputs"]] == ["out/score.json"]
+
+
+def test_metric_requires_an_artifact_a_job_produced(tmp_path, monkeypatch):
+    _base(tmp_path, monkeypatch)
+    _job(tmp_path)
+    (tmp_path / "exp" / "E1" / "out" / "forged.json").write_text("{}")
+    assert ph.main(["metric", "E1", "exact_match", "0.862", "--from", "out/forged.json"]) == 1
+    assert ph.main(["metric", "E1", "exact_match", "0.862", "--from", "out/score.json", "--baseline", "0.412"]) == 0
+    m = json.loads((tmp_path / "events.jsonl").read_text().splitlines()[-1])
+    assert (m["id"], m["job_id"], m["baseline"]) == ("E1:exact_match", "J1", 0.412)
+
+
+def _results(value=0.862, cite="[E1:exact_match]"):
+    return {"experiments": [{"id": "E1", "status": "done", "gpu_seconds": 0,
+                             "metrics": [{"id": "E1:exact_match", "name": "exact_match", "value": value, "baseline": 0.412}]}],
+            "hypotheses": [{"id": "H1", "verdict": "supported", "evidence": f"Rose to 0.862 {cite}, as [S2] found."}],
+            "next_directions": ["more seeds"]}
+
+
+def test_finish_passes_a_cited_consistent_result(tmp_path, monkeypatch):
+    _base(tmp_path, monkeypatch)
+    _job(tmp_path)
+    ph.main(["metric", "E1", "exact_match", "0.862", "--from", "out/score.json"])
+    (tmp_path / "results.json").write_text(json.dumps(_results()))
+    (tmp_path / "report.md").write_text("# Result\n\nExact match reached 0.862 [E1:exact_match].\n")
+    assert ph.check_results(tmp_path) == []
+    assert ph.main(["finish"]) == 0
+
+
+def test_finish_lists_every_problem(tmp_path, monkeypatch):
+    _base(tmp_path, monkeypatch)
+    _job(tmp_path)
+    ph.main(["metric", "E1", "exact_match", "0.862", "--from", "out/score.json"])
+    (tmp_path / "results.json").write_text(json.dumps(_results(value=0.9, cite="[E9:made_up]")))
+    (tmp_path / "report.md").write_text("Accuracy went up 12.5% overall.\n\nSee [S7].\n")
+    problems = "\n".join(ph.check_results(tmp_path))
+    for needle in ("[S7]", "[E9:made_up]", "0.9", "paragraph 1"):
+        assert needle in problems
+    assert ph.main(["finish"]) == 1
+```
+
+Run: `python3 -m pytest harness -q`. Expected: the new tests FAIL.
+
+- [ ] **Step 2: Add the commands to `harness/ph`.**
+
+```python
+import hashlib
+import re
+
+CITE_S = re.compile(r"\[(S\d+)\]")
+CITE_E = re.compile(r"\[(E\d+:[A-Za-z0-9_.-]+)\]")
+NUMBER = re.compile(r"\d+\.\d+|\d+(?:\.\d+)?\s?%")
+
+
+def _sha(p: pathlib.Path) -> str | None:
+    return hashlib.sha256(p.read_bytes()).hexdigest() if p.stat().st_size < 1_000_000 else None
+
+
+def _manifest(root: pathlib.Path, base: pathlib.Path, skip_out: bool) -> list[dict]:
+    if not root.exists():
+        return []
+    files = sorted(p for p in root.rglob("*") if p.is_file())
+    return [{"path": str(p.relative_to(base)), "sha256": _sha(p), "bytes": p.stat().st_size}
+            for p in files if not (skip_out and p.relative_to(base).parts[0] == "out")
+            and not p.name.startswith(("run-J", "gpu-J"))]
+
+
+def _jobs() -> list[dict]:
+    p = _work() / "jobs.jsonl"
+    return [json.loads(x) for x in p.read_text().splitlines() if x.strip()] if p.exists() else []
+
+
+def _append_job(rec: dict) -> None:
+    with open(_work() / "jobs.jsonl", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(json.dumps(rec) + "\n")
+
+
+def _next_job_id() -> str:
+    return f"J{len(_jobs()) + 1}"
+
+
+def run_cpu(exp_id: str, cmd: list[str]) -> int:
+    exp_dir = _work() / "exp" / exp_id
+    (exp_dir / "out").mkdir(parents=True, exist_ok=True)
+    job_id = _next_job_id()
+    inputs = _manifest(exp_dir, exp_dir, skip_out=True)
+    started = _now()
+    emit("experiment", f"{job_id} started: {' '.join(cmd)[:200]}", experiment_id=exp_id, status="running")
+    with open(exp_dir / f"run-{job_id}.log", "w") as log:
+        code = subprocess.call(cmd, cwd=exp_dir, stdout=log, stderr=subprocess.STDOUT)
+    _append_job({"job_id": job_id, "experiment_id": exp_id, "kind": "cpu", "command": shlex.join(cmd),
+                 "inputs": inputs, "started_at": started, "ended_at": _now(), "exit_code": code,
+                 "gpu_seconds": 0, "log_path": f"exp/{exp_id}/run-{job_id}.log",
+                 "outputs": _manifest(exp_dir / "out", exp_dir, skip_out=False)})
+    emit("step", f"{job_id} exited {code}", experiment_id=exp_id)
+    return code
+
+
+def metric(exp_id: str, name: str, value: float, from_path: str, baseline: float | None) -> int:
+    exp_dir = _work() / "exp" / exp_id
+    art = (exp_dir / from_path).resolve()
+    if not art.is_file() or exp_dir.resolve() not in art.parents:
+        print(f"ph metric: {from_path} is not a file under exp/{exp_id}/", file=sys.stderr)
+        return 1
+    rel, sha = str(art.relative_to(exp_dir.resolve())), _sha(art)
+    producers = [j for j in _jobs() if j["experiment_id"] == exp_id and j["exit_code"] == 0
+                 and any(o["path"] == rel and o["sha256"] == sha for o in j["outputs"])]
+    if not producers:
+        print(f"ph metric: no successful ph job of {exp_id} produced {rel}; run the command through ph run or ph gpu",
+              file=sys.stderr)
+        return 1
+    emit("metric", f"{name} {value}" + ("" if baseline is None else f" vs {baseline}"),
+         id=f"{exp_id}:{name}", experiment_id=exp_id, name=name, value=value, baseline=baseline,
+         job_id=producers[-1]["job_id"], artifact={"path": rel, "sha256": sha})
+    return 0
+
+
+def _metrics(work: pathlib.Path) -> dict[str, dict]:
+    p = work / "events.jsonl"
+    events = [json.loads(x) for x in p.read_text().splitlines() if x.strip()] if p.exists() else []
+    return {e["id"]: e for e in events if e.get("type") == "metric"}
+
+
+def check_results(work: pathlib.Path) -> list[str]:
+    problems: list[str] = []
+    try:
+        results = json.loads((work / "results.json").read_text())
+        exps, hyps = results["experiments"], results["hypotheses"]
+        assert isinstance(results["next_directions"], list)
+    except Exception as e:  # noqa: BLE001 - any shape problem is reported to the agent
+        return [f"results.json is missing or malformed: {e}"]
+    report = (work / "report.md").read_text() if (work / "report.md").exists() else ""
+    if not report.strip():
+        problems.append("report.md is missing or empty")
+    sources = {s["id"] for s in json.loads((work / "sources.json").read_text())}
+    recorded = _metrics(work)
+    text = report + "\n" + json.dumps(hyps)
+    problems += [f"[{s}] is not a source in sources.json" for s in sorted(set(CITE_S.findall(text)) - sources)]
+    problems += [f"[{m}] is not a recorded metric (use ph metric)" for m in sorted(set(CITE_E.findall(text)) - recorded.keys())]
+    for x in exps:
+        for m in x.get("metrics", []):
+            rec = recorded.get(m.get("id") or f"{x['id']}:{m.get('name')}")
+            if rec is None or abs(float(rec["value"]) - float(m["value"])) > 1e-9:
+                problems.append(f"metric {m.get('id')} = {m.get('value')} in results.json does not match a recorded metric")
+    planned = {h["id"] for h in json.loads((work / "plan.json").read_text())["hypotheses"]}
+    verdicts = {h["id"]: h for h in hyps}
+    for hid in sorted(planned):
+        h = verdicts.get(hid)
+        if h is None:
+            problems.append(f"hypothesis {hid} has no verdict")
+        elif h["verdict"] != "inconclusive" and not CITE_E.search(h.get("evidence", "")):
+            problems.append(f"hypothesis {hid} is {h['verdict']} but its evidence cites no [E#:metric]")
+    for i, para in enumerate(p for p in report.split("\n\n") if p.strip()):
+        if NUMBER.search(para) and not (CITE_S.search(para) or CITE_E.search(para)):
+            problems.append(f"report.md paragraph {i + 1} states a number without a citation")
+    return problems
+
+
+def finish() -> int:
+    problems = check_results(_work())
+    if problems:
+        print("ph finish: fix these, then run ph finish again:\n- " + "\n- ".join(problems), file=sys.stderr)
+        return 1
+    emit("finished", "results and report passed the provenance and citation checks")
+    return 0
+
+
+def sources(which: str | None) -> int:
+    for s in json.loads((_work() / "sources.json").read_text()):
+        if which in (None, s["id"]):
+            print(json.dumps(s, indent=1 if which else None))
+    return 0
+```
+
+In `gpu()`, take `job_id = _next_job_id()` at the start, write the log to `gpu-{job_id}.log`, record `inputs` before the job and `outputs` after the fetch with `_manifest`, and `_append_job` a record with `kind="gpu"` and the measured `gpu_seconds`.
+
+Extend `main()`:
+
+```python
+    if cmd == "run":
+        sep = rest.index("--")
+        return run_cpu(rest[0], rest[sep + 1:])
+    if cmd == "metric":
+        exp_id, name, value, opts = rest[0], rest[1], float(rest[2]), rest[3:]
+        o = {opts[i].lstrip("-"): opts[i + 1] for i in range(0, len(opts) - 1, 2)}
+        return metric(exp_id, name, value, o["from"], float(o["baseline"]) if "baseline" in o else None)
+    if cmd == "note":
+        emit("step", " ".join(rest))
+        return 0
+    if cmd == "finish":
+        return finish()
+    if cmd == "sources":
+        return sources(rest[0] if rest else None)
+```
+
+- [ ] **Step 3: Run the tests.** Run: `python3 -m pytest harness -q`. Expected: all pass.
+
+- [ ] **Step 4: Commit.**
 
 ---
 

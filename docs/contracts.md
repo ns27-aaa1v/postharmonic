@@ -1,0 +1,194 @@
+# postharmonic contracts
+
+These are the interfaces the three lanes build against: web ↔ API, API ↔ infra, the model calls, and the research loop's tools, provenance and citations. Once Task 2 of the plan lands, `api/app/schemas.py` and the generated `openapi.json` are the source of truth for the web contract, and this file names them instead of repeating them. A change to any contract here is announced to the other lanes before it is pushed.
+
+Design: `docs/superpowers/specs/2026-12-03-postharmonic-design.md`. Plan: `docs/superpowers/plans/2026-12-03-postharmonic-api-harness.md`.
+
+## 1. Web ↔ API
+
+| Rule | Value |
+|---|---|
+| Source of truth | `api/app/schemas.py` → `openapi.json` (committed at the repo root; `just openapi` regenerates it) |
+| Client | `@hey-api/openapi-ts`; function names are the handler names (`get_project`, `approve_project`, ...) |
+| Fixtures | `SERVE_FIXTURES=true just api` serves one project per state: `fx-mapping`, `fx-planning`, `fx-planned`, `fx-running`, `fx-done`, `fx-failed` |
+| Polling | every 2 s while a project is `mapping`, `planning` or `running`; events with `?after=<last seq>` |
+| Errors | `{"detail": "<message>"}` for every non-2xx, except 402 (`Shortfall`) and 422 (FastAPI's validation list) |
+| IDs | projects 12 hex chars; runs `run-<project id>`; sources `S1`–`S8`; hypotheses `H1`…; experiments `E1`…; jobs `J1`…; metric ids `<experiment>:<name>`, e.g. `E1:exact_match` |
+| Times | ISO 8601 with timezone, UTC |
+| Credits | integers; prices in cents; packs come from `GET /api/credits`, never hard-coded |
+
+Endpoints and response shapes are in the spec's "API contract" section, with the additions from section 4 below: `Metric` gains `id` and `job_id`, and `Findings` gains `provenance`.
+
+Citations in `report_md`, in `HypothesisVerdict.evidence` and in hypothesis text are plain tokens the web app turns into chips:
+
+- `[S3]` opens source S3's card: title, link, published date, the extracted claim and the verbatim quote.
+- `[E1:exact_match]` opens the provenance drawer for that metric: value and baseline, the job's command, its input files with hashes, its exit code and GPU seconds, and the log tail.
+
+`report_md` is rendered as Markdown with raw HTML disabled.
+
+## 2. API ↔ infra
+
+### Environment
+
+One `.env` per environment, read by the API. Infra owns the values; nobody commits them.
+
+| Variable | Used by | Notes |
+|---|---|---|
+| `DATABASE_URL` | API, DBOS | Postgres 16; DBOS uses the `dbos` schema in the same database |
+| `PUBLIC_BASE_URL` | API | `https://<host>`; checkout return URLs and webhook URLs are built from it |
+| `VERDA_INFERENCE_KEY` | API | Both models enabled in the same Verda project |
+| `KEENABLE_API_KEY` | API only | Never sent to a VM |
+| `CREEM_API_KEY`, `CREEM_WEBHOOK_SECRET`, `CREEM_CUSTOMER_ID` | API | Test mode |
+| `CREEM_CREDITS_API` | API | `true` only if the CREEM spike passed |
+| `PRICING__PACKS` | API | JSON list with each pack's `creem_product_id` |
+| `BOAT_API_KEY`, `BOAT_BASE_SNAPSHOT` | API | Empty snapshot means `bootstrap.sh` runs at launch |
+| `ANTHROPIC_API_KEY`, `AGENT_MODEL` | API → VM | An event key with a spend limit. The kit's `.env` calls it `ANTHROPIC_KEY`; rename it |
+| `GPU_HOST`, `GPU_SSH_PRIVATE_KEY` | API → VM | `ph@<ip>`; the key base64-encoded, reaching only the forced command |
+| `SERVE_FIXTURES`, `DBOS_ENABLED` | API | Development switches |
+
+`VERDA_CLIENT_ID` and `VERDA_CLIENT_SECRET` are used only by infra's setup scripts, never by the API.
+
+### CPU host
+
+| Item | Contract |
+|---|---|
+| Services | `db` (postgres:16), `api` (uvicorn, one worker, port 8000 inside the network), `caddy` (80, 443) |
+| Routes | `/api/webhooks/*` → api with no auth; `/api/*` → api behind basic auth; everything else → the web build in `/srv/web` behind basic auth, falling back to `index.html` |
+| Health | `GET /api/health` → `{"status": "ok"}` |
+| Deploy the API | `docker compose up -d --build api` |
+| Deploy the web | `pnpm build` locally, then `rsync -a --delete dist/ <host>:/srv/web/` |
+
+### GPU box
+
+Reached only as `ph@<GPU_HOST>`, whose `authorized_keys` line is `command="/opt/ph/run-job",no-port-forwarding,no-pty,no-agent-forwarding <key>`.
+
+| Command (`SSH_ORIGINAL_COMMAND`) | stdin | stdout | Exit |
+|---|---|---|---|
+| `run <run_id> <exp_id> <timeout_s> -- <cmd...>` | tar of the experiment directory, without `out/` | the job's stdout and stderr, streamed | the job's code; 124 on timeout; 2 on bad usage |
+| `fetch <run_id> <exp_id>` | nothing | tar of `/data/exp/<run_id>/<exp_id>/out/` | 0 |
+
+- IDs match `[A-Za-z0-9_-]{1,64}`.
+- `run` unpacks into `/data/exp/<run_id>/<exp_id>/`, takes `/data/gpu.lock` (one job at a time), and runs `<cmd>` with that directory as the working directory inside `halo:hopper-1.3.0`, with `/data` mounted and `HF_HOME=/data/hf`.
+- The box holds the image, a warm `/data/hf` cache with `Qwen/Qwen3-0.6B` and `fancyzhx/ag_news`, and nothing secret.
+- Ready means `docker run --rm --gpus all halo:hopper-1.3.0 nvidia-smi` succeeds and the Halo smoke job from the runbook has passed.
+
+### Boat base VM
+
+| Item | Contract |
+|---|---|
+| User | `ph`, non-root, home `/home/ph`; Claude Code refuses to skip permission prompts as root |
+| Paths | `/work` owned by `ph`; `/opt/ph/ph` and `/opt/ph/run.sh`; `/usr/local/bin/ph` → `/opt/ph/ph` |
+| Keys | `/home/ph/.ssh/gpu` (mode 600), and `known_hosts` holding the GPU box's host key |
+| Tools on PATH for `ph` | `claude`, `python3`, `ssh`, `tar` |
+| Saved as | the Boat snapshot named in `BOAT_BASE_SNAPSHOT` |
+
+The API sets these variables when it starts `run.sh`: `PH_RUN_ID`, `PH_WORK=/work`, `PH_GPU_HOST`, `PH_GPU_KEY=/home/ph/.ssh/gpu`, `PH_GPU_BUDGET_S`, `PH_MODEL`, `PH_MAX_TURNS`, `ANTHROPIC_API_KEY`. It uploads `/work/plan.json`, `/work/sources.json`, `/work/BRIEF.md` and `/work/templates/` before the start.
+
+### CREEM store
+
+- Two one-time products: `starter` at 1000 cents for 100 credits, and `lab` at 4500 cents for 500 credits. Their product ids go into `PRICING__PACKS`.
+- Webhook URL `https://<host>/api/webhooks/creem`, with its secret in `CREEM_WEBHOOK_SECRET`. The payment event grants credits; the CREEM spike records its exact type and fields in `docs/research/2026-12-03-spike-results.md`.
+- One demo customer, whose id goes into `CREEM_CUSTOMER_ID`.
+
+### Keenable
+
+Each project's monitor posts to `https://<host>/api/webhooks/keenable/{project_id}`, signed with a secret that Keenable returns once, when the monitor is created. The API stores that secret on the project.
+
+## 3. Model calls
+
+Every model output is validated against a Pydantic model before it is stored. A Verda 429 is retried once after its `Retry-After`.
+
+| Role | Runs in | Model | Settings | Timeout | On failure |
+|---|---|---|---|---|---|
+| Query writer | API | Verda `deepseek-4-1-flash-1017` | `max_tokens` 500, output `list[str]` | 20 s | Use the question itself as the only query |
+| Source extraction | Keenable fetch | none: `content.schema` with `claim`, `method`, `key_numbers`, `quote` | live read allowed | 20 s per URL | Drop that source; fewer than 3 sources fails the project at stage `map` |
+| Planner | API | Verda `kimi-k3-1-pro` | `reasoning_effort` low, `max_tokens` 4000, output `PlanDraft` | 60 s | Regenerate once, then fail the project at stage `plan` |
+| Hit triage | API | Verda `deepseek-4-1-flash-1017` | one sentence | 20 s | Leave the note empty |
+| Executor | Boat VM | Claude Code with `AGENT_MODEL` | `--max-turns` 60; web tools disallowed | 25-minute run cap | The run fails; any valid partial results are shown |
+
+## 4. Research loop
+
+### 4.1 Planning, in the API
+
+A fixed pipeline, not a tool-calling agent, so its latency is predictable:
+
+1. `write_queries(question) -> list[str]` (3 queries).
+2. `keenable_search(query, max_results=8, mode="pro") -> list[SearchHit]` for each query; URLs deduplicated in rank order, top 8 kept.
+3. `keenable_fetch(url, schema) -> Extract | Error` for each URL, concurrently.
+4. Sources numbered `S1`–`S8` in rank order and written to `sources.json`.
+5. `make_plan(question, sources) -> PlanDraft`.
+
+`PlanDraft` validation rejects a plan when an experiment references an unknown hypothesis, when hypothesis text cites an `[S#]` that is not in the map, or when the estimated GPU minutes total more than 10.
+
+### 4.2 Execution, in the VM: the agent's tools
+
+The agent has Claude Code's file and shell tools (Read, Write, Edit, Bash, Glob, Grep), confined to `/work` by the brief. Web tools are disallowed (`--disallowedTools WebFetch,WebSearch`): the agent works from the map, so every literature claim traces to a source the user saw. Everything that produces evidence goes through `ph`:
+
+| Command | Does | Records |
+|---|---|---|
+| `ph sources [S3]` | Prints the map, or one source with its quote | nothing |
+| `ph run <exp> -- <cmd...>` | Runs a CPU command in `/work/exp/<exp>/`, output to `run-J<n>.log` | a job record, and experiment events |
+| `ph gpu <exp> -- <cmd...>` | Runs a GPU job through `run-job` under the remaining budget, then fetches `out/` | a job record, experiment events, heartbeats, GPU seconds |
+| `ph metric <exp> <name> <value> --from <path> [--baseline <v>]` | Records a measured number. `<path>` must be a file under `/work/exp/<exp>/` written by a job; its hash is recorded | a metric event with the metric's id, job id and artifact hash |
+| `ph note <text>` | A progress line for the live log | a step event |
+| `ph event <type> <message> [--key value]...` | Low-level event, used by `run.sh` | an event |
+| `ph finish` | Checks `results.json` and `report.md` against section 4.4. On failure it prints every problem and exits 1, so the agent fixes them and runs it again. On success it records `finished` | a `finished` event |
+
+`run.sh` always ends with a `done` event carrying Claude Code's exit code. The API finishes the run on `done`; findings count as valid only if a `finished` event came before it, and the API re-runs the checks in 4.4 itself.
+
+### 4.3 Provenance
+
+Two append-only files in `/work`, written only by `ph`:
+
+`jobs.jsonl`, one line per `ph run` or `ph gpu`:
+
+```json
+{"job_id": "J2", "experiment_id": "E1", "kind": "gpu",
+ "command": "halo launch sft config.yaml",
+ "inputs": [{"path": "config.yaml", "sha256": "9f2c…", "bytes": 1204},
+            {"path": "data/train.jsonl", "sha256": null, "bytes": 1893340}],
+ "started_at": "2026-12-03T15:02:11Z", "ended_at": "2026-12-03T15:05:40Z",
+ "exit_code": 0, "gpu_seconds": 209.4,
+ "log_path": "exp/E1/gpu-J2.log",
+ "outputs": [{"path": "out/score.json", "sha256": "41aa…", "bytes": 512}]}
+```
+
+Inputs are every file in the experiment directory except `out/`, hashed when under 1 MB and recorded by size above that. Outputs are the files under `out/` after the job.
+
+Metric events in `events.jsonl`:
+
+```json
+{"ts": "…", "type": "metric", "id": "E1:exact_match", "experiment_id": "E1",
+ "name": "exact_match", "value": 0.862, "baseline": 0.412, "job_id": "J2",
+ "artifact": {"path": "out/score.json", "sha256": "41aa…"}, "message": "exact match 0.862 vs 0.412"}
+```
+
+`job_id` is the job whose outputs contain the artifact, so every number traces to the command, the inputs and the log that produced it.
+
+At settle the API stores `Findings.provenance = {"jobs": [...], "metrics": [...]}`, with each job's last 40 log lines, and each `Metric` in the findings carries `id` and `job_id`.
+
+### 4.4 Citations and the checks `ph finish` runs
+
+Two citation forms, in `report.md` and in `results.json` evidence:
+
+- `[S3]`: a literature source from the map.
+- `[E1:exact_match]`: one of postharmonic's own measurements.
+
+`ph finish` fails, listing every problem, unless all of these hold:
+
+1. `results.json` parses and has `experiments`, `hypotheses` and `next_directions` in the shape below.
+2. Every `[S#]` in `report.md` and `results.json` is in `sources.json`.
+3. Every `[E#:name]` is a recorded metric.
+4. Every hypothesis in the plan has a verdict whose evidence cites at least one `[E#:name]`, or the verdict is `inconclusive` with a reason.
+5. Every metric value in `results.json` equals the recorded metric with the same id: no number appears that no job produced.
+6. Every paragraph of `report.md` that contains a decimal number or a percentage contains at least one citation.
+
+`results.json`:
+
+```json
+{"experiments": [{"id": "E1", "status": "done", "gpu_seconds": 209.4,
+                  "metrics": [{"id": "E1:exact_match", "name": "exact_match", "value": 0.862, "baseline": 0.412}]}],
+ "hypotheses": [{"id": "H1", "verdict": "supported",
+                 "evidence": "Exact match rose from 0.412 to 0.862 [E1:exact_match], in line with [S2]."}],
+ "next_directions": ["Test r=16 against r=64 with three seeds each."]}
+```
