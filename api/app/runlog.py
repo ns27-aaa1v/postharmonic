@@ -1,4 +1,5 @@
 import json
+import re
 
 from app.schemas import ExperimentResult, Findings, Job, Metric, Provenance, RunExperiment
 
@@ -22,6 +23,9 @@ def parse(lines: list[bytes]) -> list[dict]:
     return out
 
 
+_CPU_END = re.compile(r"^\S+ exited (-?\d+)$")
+
+
 def fold(events: list[dict]) -> list[RunExperiment]:
     """An experiment's GPU time is the sum of its ended jobs plus the running job's share.
 
@@ -38,6 +42,11 @@ def fold(events: list[dict]) -> list[RunExperiment]:
         if not eid:
             continue
         x = exps.setdefault(eid, RunExperiment(id=eid, status="pending"))
+        # A CPU job (ph run: simulations) ends with a step event "J3 exited 0", not an experiment
+        # event, so without this a sim experiment stayed "running" after its run ended.
+        end = _CPU_END.match(str(e.get("message", ""))) if e.get("type") == "step" else None
+        if end and e.get("job_id"):
+            x.status = "done" if end.group(1) == "0" else "failed"
         if e.get("type") == "experiment" and e.get("status") in ("running", "done", "failed"):
             x.status = e["status"]
             if e["status"] != "running" and e.get("gpu_seconds") is not None:
