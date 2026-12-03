@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import secrets
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -190,6 +191,7 @@ async def approve_project(project_id: str) -> Project:
                 status="starting",
                 gpu_budget_seconds=plan.limits.gpu_budget_seconds,
                 credits_reserved=plan.reserve_credits,
+                web_token=secrets.token_hex(24),
             )
         )
         s.flush()

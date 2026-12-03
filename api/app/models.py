@@ -47,6 +47,8 @@ class RunRow(Base):
     credits_charged: Mapped[int | None] = mapped_column(Integer, nullable=True)
     creem_debit_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
     experiments: Mapped[list] = mapped_column(JSON, default=list)  # folded from events
+    web_token: Mapped[str | None] = mapped_column(String(64), nullable=True)  # ph web's bearer
+    web_calls: Mapped[int] = mapped_column(Integer, default=0)
     agent_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

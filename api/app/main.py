@@ -8,6 +8,7 @@ from fastapi.routing import APIRoute
 from app.config import get_settings
 from app.db import Base, get_engine
 from app.routes import router
+from app.web_proxy import router as web_router
 
 
 @asynccontextmanager
@@ -33,6 +34,7 @@ def _operation_id(route: APIRoute) -> str:
 
 app = FastAPI(title="postharmonic", lifespan=lifespan, generate_unique_id_function=_operation_id)
 app.include_router(router)
+app.include_router(web_router)
 
 
 @app.get("/api/health")

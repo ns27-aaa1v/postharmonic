@@ -119,7 +119,7 @@ class JobFile(BaseModel):
 class Job(BaseModel):
     job_id: str
     experiment_id: str
-    kind: Literal["cpu", "gpu"]
+    kind: Literal["cpu", "gpu", "web"]
     command: str
     inputs: list[JobFile]
     started_at: datetime

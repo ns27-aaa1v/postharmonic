@@ -217,6 +217,7 @@ async def launch_step(run_id: str) -> str:
         project = s.get(ProjectRow, run.project_id)
         bundle = _bundle(project, st.gpu_ssh_private_key.get_secret_value())
         budget = run.gpu_budget_seconds
+        web_token = run.web_token or ""
     code, _ = await boat.exec(sid, "test -e /work/agent.jsonl", timeout=10)
     if code == 0:
         return sid  # already started by an earlier attempt
@@ -244,6 +245,8 @@ async def launch_step(run_id: str) -> str:
             "PH_MODEL": st.agent_model,
             "PH_MAX_TURNS": str(st.agent_max_turns),
             "ANTHROPIC_API_KEY": st.anthropic_api_key.get_secret_value(),
+            "PH_API_URL": st.public_base_url,
+            "PH_RUN_TOKEN": web_token,
         },
     )
     with Session(get_engine()) as s:

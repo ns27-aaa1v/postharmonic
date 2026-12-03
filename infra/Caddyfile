@@ -8,6 +8,11 @@
 		reverse_proxy api:8000
 	}
 
+	# ph web from the run VMs; a per-run bearer token, checked by the API, is the credential.
+	handle /api/runs/* {
+		reverse_proxy api:8000
+	}
+
 	handle {
 		basic_auth {
 			{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}

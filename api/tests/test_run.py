@@ -107,6 +107,7 @@ def test_approve_holds_the_reserve_and_starts_a_run(client):
     assert run["gpu_budget_seconds"] == fixtures.PLAN.limits.gpu_budget_seconds
     with Session(get_engine()) as s:
         assert ledger.totals(s)[2] == 100 - fixtures.PLAN.reserve_credits
+        assert len(s.query(RunRow).one().web_token) == 48  # ph web's bearer for this run
     # A second approve (a double click) returns the same project and starts nothing more.
     again = client.post(f"/api/projects/{pid}/approve")
     assert again.status_code == 200 and again.json()["run"] == run
