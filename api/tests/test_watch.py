@@ -81,15 +81,19 @@ def test_follow_up_creates_a_child_project_once(client, monkeypatch):
 
     monkeypatch.setattr(routes, "start_prepare", start)
     pid = _done_project()
+    # Real hit ids are "<12-hex project id>:<24 hex>", 37 characters. SQLite ignores varchar
+    # lengths and Postgres does not, so the column width is asserted directly.
+    hid = "ea1d7a546837:274fd178734a0b597c485100"
+    assert ProjectRow.__table__.c.origin_hit_id.type.length >= len(hid)
     with Session(get_engine()) as s:
-        s.add(WatchHitRow(id="h1", project_id=pid, url="https://a.test/1", title="New LoRA paper"))
+        s.add(WatchHitRow(id=hid, project_id=pid, url="https://a.test/1", title="New LoRA paper"))
         s.commit()
-    child = client.post("/api/watch-hits/h1/follow-up")
+    child = client.post(f"/api/watch-hits/{hid}/follow-up")
     assert child.status_code == 201
     c = child.json()
-    assert (c["parent_id"], c["origin_hit_id"], c["status"]) == (pid, "h1", "mapping")
+    assert (c["parent_id"], c["origin_hit_id"], c["status"]) == (pid, hid, "mapping")
     assert c["question"] == "Does LoRA rank matter? Follow-up given: New LoRA paper"
-    again = client.post("/api/watch-hits/h1/follow-up").json()
+    again = client.post(f"/api/watch-hits/{hid}/follow-up").json()
     assert again["id"] == c["id"] and len(started) == 1
 
 

@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from dbos import DBOS
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
+from sqlalchemy import text
 
 from app.compute import router as compute_router
 from app.config import get_settings
@@ -15,8 +16,13 @@ from app.web_proxy import router as web_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    # No migrations today: tables are created on start.
-    Base.metadata.create_all(get_engine())
+    # No migrations today: tables are created on start. create_all never changes an existing
+    # column, so a widened one is altered here; widening a varchar in Postgres is idempotent.
+    engine = get_engine()
+    Base.metadata.create_all(engine)
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE projects ALTER COLUMN origin_hit_id TYPE varchar(64)"))
     st = get_settings()
     if not st.dbos_enabled:
         yield

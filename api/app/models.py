@@ -27,7 +27,8 @@ class ProjectRow(Base):
     status: Mapped[str] = mapped_column(String(16))
     failure: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     parent_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    origin_hit_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Hit ids are "<project id>:<24 hex>", 37 characters; main.py widens existing tables.
+    origin_hit_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     sources: Mapped[list] = mapped_column(JSON, default=list)
     papers: Mapped[dict] = mapped_column(JSON, default=dict)  # source id -> full text read
     plan: Mapped[dict | None] = mapped_column(JSON, nullable=True)
