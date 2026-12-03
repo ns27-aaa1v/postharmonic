@@ -11,8 +11,16 @@ from app.config import get_settings
 from app.schemas import Hypothesis, PlannedExperiment, Source
 
 MAX_PLAN_GPU_MINUTES = 10
-# What score.py on the GPU box reports; a plan measuring anything else cannot be verdicted.
-METRICS = ("exact_match", "lenient_match")
+# What score.py on the GPU box and the cart-pole template (harness/templates/sim.gd) report; a
+# plan measuring anything else cannot be verdicted.
+METRICS = (
+    "exact_match",
+    "lenient_match",
+    "seconds_balanced",
+    "mean_abs_theta_deg",
+    "max_abs_x",
+    "mean_abs_force",
+)
 _BRACKET = re.compile(r"\[([^\]]*)\]")
 _SID = re.compile(r"\bS\d+\b")
 
@@ -76,10 +84,18 @@ Measured on the H100 with the template (packing on, sequences of up to 2,048 tok
 88 steps and trains in about 33 s. One adapter trained for one epoch and scored on 500 rows costs
 about 1 GPU-minute; two epochs about 1.5. Longer texts pack into more sequences and more steps.
 State training length as epochs with their step count, and make epochs x adapters fit the budget.
+A question about control or physical behaviour (balancing, stability, feedback gains, disturbances)
+is planned on the cart-pole simulation instead of LoRA: Gym's cart-pole dynamics under a linear
+controller with gains on x, x_dot, theta and theta_dot, its force capped at force_max, with a push,
+the start angle and the masses as settings. It runs on the CPU in seconds, and on request renders
+a 3D video of a run. Each simulation experiment compares one or more named configurations, and
+measures seconds_balanced, mean_abs_theta_deg, max_abs_x or mean_abs_force. Give it
+est_gpu_minutes 1; it uses none.
 Write `intent` in at most two sentences: the question, and which measured result answers it.
 Write 1-3 hypotheses of one or two sentences each, and 2-3 experiments.
 Cite sources by id, one per bracket, e.g. [S1] [S2], and only ids given.
-`measures` is exactly exact_match or lenient_match. est_gpu_minutes is an honest estimate."""
+`measures` is exactly exact_match or lenient_match for LoRA, or one of the four simulation measures.
+est_gpu_minutes is an honest estimate."""
 
 
 async def write_queries(question: str) -> list[str]:

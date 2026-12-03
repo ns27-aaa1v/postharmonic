@@ -22,6 +22,20 @@ if ! sudo -u ph -H bash -lc 'command -v claude' >/dev/null; then
   [ -n "$found" ] || { echo "bootstrap: claude is not installed" >&2; exit 1; }
   install -m 755 "$(readlink -f "$found")" /usr/local/bin/claude
 fi
+# The cart-pole template's video needs Xvfb, Mesa and ffmpeg. Only runs that render need them,
+# so sim.sh installs them on first use through this fixed script, the one command ph may run as
+# root, with no arguments. sim.sh fetches Godot itself, into ph's cache.
+printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'exec 9>/var/lock/ph-sim-tools' 'flock 9' \
+  'command -v xvfb-run >/dev/null && command -v ffmpeg >/dev/null && exit 0' \
+  'pkgs=(xvfb xauth libgl1 libgl1-mesa-dri libglx-mesa0 libfontconfig1 libxcursor1 libxinerama1 libxrandr2 libxi6 ffmpeg)' \
+  'export DEBIAN_FRONTEND=noninteractive' \
+  'apt-get install -y -qq --no-install-recommends "${pkgs[@]}" >/dev/null 2>&1 \' \
+  '  || { apt-get update -qq && apt-get install -y -qq --no-install-recommends "${pkgs[@]}" >/dev/null; }' \
+  > /opt/ph/install-sim-tools
+chmod 755 /opt/ph/install-sim-tools
+echo 'ph ALL=(root) NOPASSWD: /opt/ph/install-sim-tools ""' > /etc/sudoers.d/ph-sim-tools
+chmod 440 /etc/sudoers.d/ph-sim-tools
+
 for tool in claude python3 ssh tar; do
   sudo -u ph -H bash -lc "command -v $tool" >/dev/null || { echo "bootstrap: $tool is not on ph's PATH" >&2; exit 1; }
 done

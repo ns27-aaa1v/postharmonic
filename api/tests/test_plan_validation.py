@@ -33,6 +33,15 @@ def test_plan_prices_and_limits_from_estimates():
     assert plan.intent.startswith("Find whether")
 
 
+def test_a_simulation_measure_passes_and_an_unknown_one_fails():
+    sim_experiments = [{**e, "measures": "seconds_balanced"} for e in DRAFT["experiments"]]
+    sim = {**DRAFT, "experiments": sim_experiments}
+    assert {e.measures for e in PlanDraft.model_validate(sim).experiments} == {"seconds_balanced"}
+    bad = {**DRAFT, "experiments": [{**DRAFT["experiments"][0], "measures": "reward"}]}
+    with pytest.raises(ValidationError, match="may measure only"):
+        PlanDraft.model_validate(bad)
+
+
 def test_experiment_must_reference_a_hypothesis():
     bad = {**DRAFT, "experiments": [{**DRAFT["experiments"][0], "hypothesis_id": "H9"}]}
     with pytest.raises(ValidationError):
